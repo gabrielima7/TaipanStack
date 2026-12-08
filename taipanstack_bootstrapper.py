@@ -4,7 +4,7 @@ Automate the initial setup of a Python environment focused on
 performance, security, and integrity.
 """
 
-__version__ = "0.6.1"
+__version__ = "0.7.1"
 
 import argparse
 import platform

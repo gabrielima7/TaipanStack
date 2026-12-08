@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import re
 import sys
+from datetime import date
 from pathlib import Path
 
 VERSION_PATTERN = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)$")
@@ -63,16 +64,32 @@ def get_current_project_version(root_dir: Path | None = None) -> str:
     return match.group(1)
 
 
-def update_project_files(new_version: str, root_dir: Path | None = None, dry_run: bool = False) -> None:
-    """Update version in pyproject.toml and src/taipanstack/__init__.py."""
+def update_project_files(
+    new_version: str, root_dir: Path | None = None, dry_run: bool = False
+) -> None:
+    """Update version in pyproject.toml, __init__.py, bootstrapper and docs.
+
+    Also refreshes the README "What's New" heading, prepends the new
+    version to docs/index.md and the MkDocs release nav, and creates the
+    matching docs/releases/vX.Y.Z.md stub when it does not exist yet.
+    """
     if root_dir is None:
         root_dir = Path(__file__).resolve().parent.parent
 
     pyproject_file = root_dir / "pyproject.toml"
     init_file = root_dir / "src" / "taipanstack" / "__init__.py"
+    bootstrapper_file = root_dir / "taipanstack_bootstrapper.py"
+    readme_file = root_dir / "README.md"
+    index_file = root_dir / "docs" / "index.md"
+    mkdocs_file = root_dir / "mkdocs.yml"
+    release_file = root_dir / "docs" / "releases" / f"v{new_version}.md"
 
-    # 1. Update pyproject.toml
+    # 1. Update pyproject.toml (and keep the old version for the changelog link)
     pyproject_content = pyproject_file.read_text(encoding="utf-8")
+    old_match = re.search(r'(?m)^version\s*=\s*["\']([^"\']+)["\']', pyproject_content)
+    if not old_match:
+        raise ValueError("Could not find 'version' field in pyproject.toml")
+    old_version = old_match.group(1)
     new_pyproject_content = re.sub(
         r'(?m)^version\s*=\s*["\'][^"\']+["\']',
         f'version = "{new_version}"',
@@ -89,17 +106,92 @@ def update_project_files(new_version: str, root_dir: Path | None = None, dry_run
         count=1,
     )
 
+    # 3. Update the standalone bootstrapper
+    bootstrapper_content = bootstrapper_file.read_text(encoding="utf-8")
+    new_bootstrapper_content = re.sub(
+        r'(?m)^__version__\s*=\s*["\'][^"\']+["\']',
+        f'__version__ = "{new_version}"',
+        bootstrapper_content,
+        count=1,
+    )
+
+    # 4. Update the README "What's New" heading
+    readme_content = readme_file.read_text(encoding="utf-8")
+    new_readme_content = re.sub(
+        r"(?m)^(### ✨ What's New in )v[\d.]+",
+        rf"\g<1>v{new_version}",
+        readme_content,
+        count=1,
+    )
+
+    # 5. Prepend the new version section to docs/index.md
+    index_content = index_file.read_text(encoding="utf-8")
+    if f"### v{new_version}" not in index_content:
+        new_index_content = index_content.replace(
+            "## ✨ What's New\n",
+            f"## ✨ What's New\n\n### v{new_version}\n\n"
+            f"- See the [release notes](releases/v{new_version}.md) for details.\n",
+            1,
+        )
+    else:
+        new_index_content = index_content
+
+    # 6. Add the new release to the MkDocs nav
+    mkdocs_content = mkdocs_file.read_text(encoding="utf-8")
+    nav_entry = f"      - v{new_version}: releases/v{new_version}.md\n"
+    if nav_entry.strip() not in mkdocs_content:
+        new_mkdocs_content = mkdocs_content.replace(
+            "  - Release Notes:\n",
+            f"  - Release Notes:\n{nav_entry}",
+            1,
+        )
+    else:
+        new_mkdocs_content = mkdocs_content
+
+    # 7. Create the release notes stub when missing
+    release_content = (
+        f"# Release Notes — v{new_version}\n\n"
+        f"**Release Date:** {date.today().isoformat()}\n\n"
+        f"TaipanStack v{new_version} — see the full changelog below for details.\n\n"
+        "---\n\n"
+        "<!-- markdown-link-check-disable -->\n"
+        f"**Full Changelog:** [v{old_version}...v{new_version}]"
+        f"(https://github.com/gabrielima7/TaipanStack/compare/v{old_version}...v{new_version})\n"
+        "<!-- markdown-link-check-enable -->\n"
+    )
+
+    updated_files = [
+        pyproject_file,
+        init_file,
+        bootstrapper_file,
+        readme_file,
+        index_file,
+        mkdocs_file,
+    ]
+    if not release_file.exists():
+        updated_files.append(release_file)
+
+    files = ", ".join(str(f) for f in updated_files)
     if dry_run:
-        print(f"[DRY RUN] Would update {pyproject_file} and {init_file} to version {new_version}")
+        print(f"[DRY RUN] Would update {files} to version {new_version}")
         return
 
     pyproject_file.write_text(new_pyproject_content, encoding="utf-8")
     init_file.write_text(new_init_content, encoding="utf-8")
-    print(f"Updated {pyproject_file} and {init_file} to version {new_version}")
+    bootstrapper_file.write_text(new_bootstrapper_content, encoding="utf-8")
+    readme_file.write_text(new_readme_content, encoding="utf-8")
+    index_file.write_text(new_index_content, encoding="utf-8")
+    mkdocs_file.write_text(new_mkdocs_content, encoding="utf-8")
+    if not release_file.exists():
+        release_file.parent.mkdir(parents=True, exist_ok=True)
+        release_file.write_text(release_content, encoding="utf-8")
+    print(f"Updated {files} to version {new_version}")
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="TaipanStack version bump tool with .10 rollover rule.")
+    parser = argparse.ArgumentParser(
+        description="TaipanStack version bump tool with .10 rollover rule."
+    )
     parser.add_argument(
         "--current",
         type=str,
@@ -114,7 +206,7 @@ def main() -> None:
     parser.add_argument(
         "--apply",
         action="store_true",
-        help="Write new version into pyproject.toml and __init__.py",
+        help="Write new version into project files and docs",
     )
     args = parser.parse_args()
 
