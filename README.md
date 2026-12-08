@@ -34,8 +34,9 @@
 
 TaipanStack is a battle-tested foundation for production-grade Python projects that combines **security**, **performance**, and **developer experience** into a single, cohesive toolkit.
 
-### ✨ What's New in v0.7.0
+### ✨ What's New in v0.7.5
 
+- **Version Synchronization Fix**: Fixed version drift left by recent bumps — the standalone bootstrapper still reported v0.6.1 and the docs still pointed at v0.7.0. The bump script and the version sync test now cover the bootstrapper and every version mention in the docs, so a future bump cannot leave them behind.
 - **Automated CI/CD Delivery Pipeline**: Unified workflow publishing Python packages to PyPI with Sigstore Cosign signing and Docker images to GitHub Container Registry (GHCR).
 - **Automated Versioning (.10 Rollover)**: Continuous release bumping enforcing `.10` rollover (`x.y.10 -> x.(y+1).0`).
 - **Categorized GitHub Releases**: Automated release notes categorized into features, fixes, changes, and removals.
