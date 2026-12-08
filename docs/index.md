@@ -20,9 +20,9 @@ hide:
 
 ## ✨ What's New
 
-### v0.7.1
+### v0.7.5
 
-- **Version Synchronization**: Fixed version drift left by the v0.7.1 bump — `taipanstack_bootstrapper.py` still reported v0.6.1 and the docs still pointed at v0.7.0/v0.6.5. The bump script (`scripts/bump_version.py`) and the version sync test now cover the bootstrapper and every version mention in the docs.
+- **Version Synchronization**: Fixed version drift left by recent bumps — `taipanstack_bootstrapper.py` still reported v0.6.1 and the docs still pointed at v0.7.0/v0.6.5. The bump script (`scripts/bump_version.py`) and the version sync test now cover the bootstrapper and every version mention in the docs.
 
 ### v0.6.5
 
