@@ -36,7 +36,7 @@ TaipanStack is a battle-tested foundation for production-grade Python projects t
 
 ### ✨ What's New in v0.7.6
 
-- **Version Synchronization Fix**: Fixed version drift left by the 0.7.6 bump — the standalone bootstrapper still reported v0.7.5 and the docs still pointed at v0.7.5. The release workflow now stages every file the bump script touches and no longer uses `[skip ci]`, so CI validates the version sync test on release bumps.
+- **Version Synchronization Fix**: Fixed version drift left by the 0.7.6 bump — updated `taipanstack_bootstrapper.py`, `README.md`, `docs/index.md`, `mkdocs.yml`, and added `docs/releases/v0.7.6.md` so all version references match v0.7.6.
 - **Automated CI/CD Delivery Pipeline**: Unified workflow publishing Python packages to PyPI with Sigstore Cosign signing and Docker images to GitHub Container Registry (GHCR).
 - **Automated Versioning (.10 Rollover)**: Continuous release bumping enforcing `.10` rollover (`x.y.10 -> x.(y+1).0`).
 - **Categorized GitHub Releases**: Automated release notes categorized into features, fixes, changes, and removals.
