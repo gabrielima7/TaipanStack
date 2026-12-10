@@ -3,7 +3,8 @@ HTTP Bridge — safe httpx client with SSRF protection and resilience.
 
 Wraps ``httpx.AsyncClient`` with TaipanStack's ``guard_ssrf``,
 retry, and circuit breaker integrations.  All outbound URLs are
-validated against SSRF before the request is sent.
+validated against SSRF before the request is sent, including the
+target of each redirect httpx follows.
 """
 
 from __future__ import annotations
@@ -97,6 +98,42 @@ if TYPE_CHECKING:
 
 # Default status codes that trigger a retry
 _RETRYABLE_STATUS_CODES: frozenset[int] = frozenset({500, 502, 503, 504, 429})
+
+# Status codes httpx follows when follow_redirects is enabled.
+_REDIRECT_STATUS_CODES: frozenset[int] = frozenset({301, 302, 303, 307, 308})
+
+
+def _redirect_target(response: httpx.Response) -> str | None:
+    """Absolute URL a redirect response points to, or None if not a redirect."""
+    if response.status_code not in _REDIRECT_STATUS_CODES:
+        return None
+    location: str | None = response.headers.get("location")
+    if not location:
+        return None
+    return str(response.request.url.join(location))
+
+
+def _make_ssrf_redirect_hook(
+    ssrf_protection: bool,
+    follow_redirects: Callable[[], bool],
+) -> Callable[[httpx.Response], Awaitable[None]]:
+    """Build a response hook revalidating each followed redirect with guard_ssrf.
+
+    Only fires for redirects httpx will actually follow, so callers with
+    follow_redirects=False still receive the redirect response untouched.
+    """
+
+    async def _hook(response: httpx.Response) -> None:
+        if not ssrf_protection or not follow_redirects():
+            return
+        target = _redirect_target(response)
+        if target is None:
+            return
+        check = _check_ssrf(target, ssrf_protection)
+        if isinstance(check, Err):
+            raise check.err_value
+
+    return _hook
 
 
 def _check_circuit_breaker(
@@ -321,7 +358,12 @@ async def safe_request(
         return precondition_err
 
     async def _do_request() -> httpx.Response:
-        async with httpx.AsyncClient(timeout=timeout) as client:  # nosemgrep
+        follow_redirects = bool(kwargs.get("follow_redirects", False))
+        hook = _make_ssrf_redirect_hook(ssrf_protection, lambda: follow_redirects)
+        async with httpx.AsyncClient(  # nosemgrep
+            timeout=timeout,
+            event_hooks={"response": [hook]},
+        ) as client:
             request_func = cast(  # type: ignore[misc]
                 Callable[..., Awaitable[httpx.Response]],
                 client.request,
@@ -383,6 +425,20 @@ class SafeHttpClient:
         self._client_kwargs = client_kwargs  # type: ignore[misc]
         self._timeout = timeout
         self._client: httpx.AsyncClient | None = None
+        # Effective follow_redirects for the next request; request() sets it
+        # from the per-request kwarg or the client's own default.
+        self._follow_redirects = False
+
+    async def _ssrf_redirect_hook(self, response: httpx.Response) -> None:
+        """Revalidate each followed redirect target with guard_ssrf."""
+        if not self._ssrf_protection or not self._follow_redirects:
+            return
+        target = _redirect_target(response)
+        if target is None:
+            return
+        check = _check_ssrf(target, self._ssrf_protection)
+        if isinstance(check, Err):
+            raise check.err_value
 
     async def __aenter__(self) -> SafeHttpClient:
         """Enter the async context manager."""
@@ -392,9 +448,15 @@ class SafeHttpClient:
                 "Install with: pip install taipanstack[bridges-http]"
             )
             raise ImportError(msg)
+        hooks = dict(self._client_kwargs.get("event_hooks") or {})  # type: ignore[misc]
+        hooks.setdefault("response", []).append(self._ssrf_redirect_hook)  # type: ignore[misc]
+        client_kwargs: HttpClientKwargs = {
+            **self._client_kwargs,  # type: ignore[misc]
+            "event_hooks": hooks,
+        }
         self._client = httpx.AsyncClient(
             timeout=self._timeout,
-            **self._client_kwargs,  # type: ignore[misc]
+            **client_kwargs,  # type: ignore[misc]
         )  # nosemgrep
         return self
 
@@ -434,6 +496,11 @@ class SafeHttpClient:
         )
         if precondition_err is not None:
             return precondition_err
+
+        # Per-request kwarg wins; otherwise the client's own default.
+        self._follow_redirects = bool(
+            kwargs.get("follow_redirects", self._client.follow_redirects)
+        )
 
         async def _do_request() -> httpx.Response:
             # We explicitly verified client is not None above

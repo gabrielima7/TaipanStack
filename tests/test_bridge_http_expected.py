@@ -1,7 +1,8 @@
 """Tests for the HTTP Bridge."""
 
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import ANY, AsyncMock, MagicMock, patch
 
+import httpx
 import pytest
 
 from taipanstack.core.result import Err, Ok
@@ -37,7 +38,9 @@ class TestSafeRequest:
             result = await safe_request("GET", "https://example.com")
 
         assert isinstance(result, Ok)
-        mock_httpx.AsyncClient.assert_called_once_with(timeout=10.0)
+        mock_httpx.AsyncClient.assert_called_once_with(
+            timeout=10.0, event_hooks={"response": [ANY]}
+        )
         mock_client.request.assert_awaited_once_with("GET", "https://example.com")
 
     @pytest.mark.asyncio
@@ -64,7 +67,9 @@ class TestSafeRequest:
             result = await safe_request("GET", "https://example.com", timeout=5.0)
 
         assert isinstance(result, Ok)
-        mock_httpx.AsyncClient.assert_called_once_with(timeout=5.0)
+        mock_httpx.AsyncClient.assert_called_once_with(
+            timeout=5.0, event_hooks={"response": [ANY]}
+        )
         mock_client.request.assert_awaited_once_with("GET", "https://example.com")
 
     @pytest.mark.asyncio
@@ -328,7 +333,9 @@ class TestSafeHttpClient:
             async with SafeHttpClient(ssrf_protection=False):
                 assert True
 
-        mock_httpx.AsyncClient.assert_called_once_with(timeout=10.0)
+        mock_httpx.AsyncClient.assert_called_once_with(
+            timeout=10.0, event_hooks={"response": [ANY]}
+        )
 
     @pytest.mark.asyncio
     async def test_bridge_http_no_httpx_raises(self) -> None:
@@ -682,3 +689,122 @@ def test_bridge_http_success_coverage():
             sys.modules.pop("httpx", None)
 
         importlib.reload(http_bridge)
+
+
+class TestSsrfRedirectGuard:
+    """Redirect targets are revalidated with guard_ssrf (real httpx)."""
+
+    _PUBLIC_HOST = "http://93.184.216.34"
+    _PRIVATE_URL = "http://169.254.169.254/latest/meta-data"
+
+    def _handler(self, seen: list[str]):
+        """MockTransport handler routing by path and recording each hop."""
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen.append(str(request.url))
+            if request.url.path == "/start":
+                return httpx.Response(
+                    302,
+                    headers={"location": self._PRIVATE_URL},
+                    request=request,
+                )
+            if request.url.path == "/public":
+                return httpx.Response(
+                    302,
+                    headers={"location": "http://1.1.1.1/final"},
+                    request=request,
+                )
+            if request.url.path == "/relative":
+                return httpx.Response(
+                    302, headers={"location": "/final"}, request=request
+                )
+            return httpx.Response(200, text="ok", request=request)
+
+        return handler
+
+    def _patched_client(self, handler):
+        """Patch AsyncClient so the bridge builds a real client on MockTransport."""
+        real_client_cls = httpx.AsyncClient
+
+        def _factory(**kwargs: object) -> httpx.AsyncClient:
+            return real_client_cls(transport=httpx.MockTransport(handler), **kwargs)
+
+        return patch("taipanstack.bridges.http_bridge.httpx.AsyncClient", new=_factory)
+
+    @pytest.mark.asyncio
+    async def test_redirect_to_private_ip_blocked(self) -> None:
+        """302 to a link-local IP is blocked and never requested."""
+        from taipanstack.bridges.http_bridge import safe_request
+
+        seen: list[str] = []
+        with self._patched_client(self._handler(seen)):
+            result = await safe_request(
+                "GET", f"{self._PUBLIC_HOST}/start", follow_redirects=True
+            )
+
+        assert isinstance(result, Err)
+        assert isinstance(result.err_value, SecurityError)
+        assert seen == [f"{self._PUBLIC_HOST}/start"]
+
+    @pytest.mark.asyncio
+    async def test_redirect_to_public_url_allowed(self) -> None:
+        """302 to a public URL is followed."""
+        from taipanstack.bridges.http_bridge import safe_request
+
+        seen: list[str] = []
+        with self._patched_client(self._handler(seen)):
+            result = await safe_request(
+                "GET", f"{self._PUBLIC_HOST}/public", follow_redirects=True
+            )
+
+        assert isinstance(result, Ok)
+        assert result.ok_value.status_code == 200
+        assert seen == [f"{self._PUBLIC_HOST}/public", "http://1.1.1.1/final"]
+
+    @pytest.mark.asyncio
+    async def test_relative_redirect_allowed(self) -> None:
+        """Relative 302 resolves against the request URL and is followed."""
+        from taipanstack.bridges.http_bridge import safe_request
+
+        seen: list[str] = []
+        with self._patched_client(self._handler(seen)):
+            result = await safe_request(
+                "GET", f"{self._PUBLIC_HOST}/relative", follow_redirects=True
+            )
+
+        assert isinstance(result, Ok)
+        assert result.ok_value.status_code == 200
+        assert seen == [f"{self._PUBLIC_HOST}/relative", f"{self._PUBLIC_HOST}/final"]
+
+    @pytest.mark.asyncio
+    async def test_redirect_blocked_when_follow_redirects_via_kwargs(
+        self,
+    ) -> None:
+        """Blocked redirect when follow_redirects comes via request kwargs."""
+        from taipanstack.bridges.http_bridge import SafeHttpClient
+
+        seen: list[str] = []
+        with self._patched_client(self._handler(seen)):
+            async with SafeHttpClient() as client:
+                result = await client.get(
+                    f"{self._PUBLIC_HOST}/start", follow_redirects=True
+                )
+
+        assert isinstance(result, Err)
+        assert isinstance(result.err_value, SecurityError)
+        assert seen == [f"{self._PUBLIC_HOST}/start"]
+
+    @pytest.mark.asyncio
+    async def test_redirect_not_validated_when_follow_redirects_false(
+        self,
+    ) -> None:
+        """With follow_redirects=False the 302 is returned untouched."""
+        from taipanstack.bridges.http_bridge import safe_request
+
+        seen: list[str] = []
+        with self._patched_client(self._handler(seen)):
+            result = await safe_request("GET", f"{self._PUBLIC_HOST}/start")
+
+        assert isinstance(result, Ok)
+        assert result.ok_value.status_code == 302
+        assert seen == [f"{self._PUBLIC_HOST}/start"]
