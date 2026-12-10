@@ -211,7 +211,7 @@ class TestSafeWrite:
         from unittest.mock import patch
 
         # Trigger an exception to enter the `except Exception:` cleanup block
-        with patch("pathlib.Path.rename", side_effect=ValueError("Rename failed")):
+        with patch("pathlib.Path.replace", side_effect=ValueError("Rename failed")):
             # When the cleanup attempts to unlink the temp file, raise PermissionError
             with patch(
                 "pathlib.Path.unlink", side_effect=PermissionError("Permission denied")
@@ -226,7 +226,7 @@ class TestSafeWrite:
         from unittest.mock import patch
 
         # Trigger an exception to enter the `except Exception:` cleanup block
-        with patch("pathlib.Path.rename", side_effect=ValueError("Rename failed")):
+        with patch("pathlib.Path.replace", side_effect=ValueError("Rename failed")):
             with pytest.raises(ValueError, match="Rename failed"):
                 safe_write(test_file, "content", options=WriteOptions(atomic=True))
 
@@ -255,6 +255,66 @@ class TestSafeWrite:
             SecurityError, match="Unsafe or invalid characters in filename"
         ):
             safe_write(test_file, "content")
+
+    def test_utils_filesystem_write_blocks_broken_symlink_escape(
+        self, tmp_path: Path
+    ) -> None:
+        """Test that broken symlinks pointing outside base_dir are rejected."""
+        base_dir = tmp_path / "sandbox"
+        base_dir.mkdir()
+        outside_target = tmp_path / "outside.txt"
+        broken_link = base_dir / "link.txt"
+        try:
+            broken_link.symlink_to(outside_target)
+        except OSError:
+            pytest.skip("symlinks unavailable")
+
+        with pytest.raises(SecurityError):
+            safe_write(
+                broken_link,
+                "pwned",
+                options=WriteOptions(base_dir=base_dir, atomic=False),
+            )
+        assert not outside_target.exists()
+
+    def test_utils_filesystem_write_relative_path_uses_base_dir(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Test that relative paths with base_dir write inside base_dir, not CWD."""
+        cwd_dir = tmp_path / "cwd"
+        base_dir = tmp_path / "base"
+        cwd_dir.mkdir()
+        base_dir.mkdir()
+        monkeypatch.chdir(cwd_dir)
+
+        result = safe_write(
+            "nested/file.txt",
+            "inside base",
+            options=WriteOptions(base_dir=base_dir),
+        )
+
+        assert result == (base_dir / "nested" / "file.txt").resolve()
+        assert result.read_text() == "inside base"
+        assert not (cwd_dir / "nested").exists()
+
+    def test_utils_filesystem_atomic_write_preserves_existing_on_replace_error(
+        self, tmp_path: Path
+    ) -> None:
+        """Test that atomic write does not unlink the existing file before replace."""
+        from unittest.mock import patch
+
+        test_file = tmp_path / "important.txt"
+        test_file.write_text("original")
+
+        with patch("pathlib.Path.replace", side_effect=OSError("Replace failed")):
+            with pytest.raises(OSError, match="Replace failed"):
+                safe_write(
+                    test_file,
+                    "new",
+                    options=WriteOptions(atomic=True, backup=False),
+                )
+
+        assert test_file.read_text() == "original"
 
 
 class TestEnsureDir:

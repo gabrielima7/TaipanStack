@@ -129,9 +129,9 @@ def test_simulation_chaos_healing_complex_microservice_simulation_filesystem_bas
     test_file = tmp_path / "test_base_exc.txt"
     test_content = "test content"
 
-    # Mock Path.rename to raise a BaseException
+    # Mock Path.replace to raise a BaseException
     with unittest.mock.patch.object(
-        Path, "rename", side_effect=KeyboardInterrupt("Mock KBI")
+        Path, "replace", side_effect=KeyboardInterrupt("Mock KBI")
     ):
         with pytest.raises(KeyboardInterrupt):
             safe_write(test_file, test_content)
