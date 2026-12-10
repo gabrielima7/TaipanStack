@@ -184,20 +184,6 @@ def safe_read(
     return Ok(path.read_text(encoding=encoding))
 
 
-def _validate_safe_write_path(path: Path, opts: WriteOptions) -> None:
-    """Validate the path for safe_write."""
-    if opts.base_dir is not None:
-        base = Path(opts.base_dir).resolve()
-        # For new files, validate the parent
-        if not path.exists():
-            parent = path.parent
-            guard_path_traversal(parent, base)
-        else:
-            guard_path_traversal(path, base)
-    else:
-        _validate_path(path)
-
-
 def _sanitize_write_path(path: Path) -> Path:
     """Sanitize the filename for safe_write."""
     safe_name = sanitize_filename(path.name)
@@ -232,10 +218,7 @@ def _perform_atomic_write(path: Path, content: str, opts: WriteOptions) -> None:
         # Preserve permissions if original exists
         if path.exists():
             shutil.copymode(path, temp_file)
-        # On Windows, we need to remove the target first if it exists
-        if path.exists():
-            path.unlink()
-        temp_file.rename(path)
+        temp_file.replace(path)
     except BaseException:
         # Clean up temp file on error; _fd is already managed by the context manager's
         # __exit__ if the exception happens inside the block.
@@ -278,7 +261,7 @@ def safe_write(
     opts = options or WriteOptions()
     path = Path(path)
 
-    _validate_safe_write_path(path, opts)
+    path = _validate_path(path, opts.base_dir)
     path = _sanitize_write_path(path)
 
     _prepare_write_dir(path, opts.create_parents)
