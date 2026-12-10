@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable, Mapping, Sequence
+from contextvars import ContextVar
 from typing import TYPE_CHECKING, TypeAlias, cast
 
 from typing_extensions import TypedDict, Unpack
@@ -26,7 +27,7 @@ from taipanstack.resilience.circuit_breaker import (
     CircuitBreakerError,
 )
 from taipanstack.resilience.retry import RetryConfig, calculate_delay
-from taipanstack.security.guards import guard_ssrf
+from taipanstack.security.guards import SecurityError, guard_ssrf
 
 logger = logging.getLogger("taipanstack.bridges.http")
 
@@ -101,6 +102,12 @@ _RETRYABLE_STATUS_CODES: frozenset[int] = frozenset({500, 502, 503, 504, 429})
 
 # Status codes httpx follows when follow_redirects is enabled.
 _REDIRECT_STATUS_CODES: frozenset[int] = frozenset({301, 302, 303, 307, 308})
+
+# Per-task follow_redirects flag for SafeHttpClient redirect hooks (async-safe).
+_FOLLOW_REDIRECTS_CTX: ContextVar[bool] = ContextVar(
+    "_http_bridge_follow_redirects",
+    default=False,
+)
 
 
 def _redirect_target(response: httpx.Response) -> str | None:
@@ -199,6 +206,8 @@ async def _handle_http_exception(
     circuit_breaker: CircuitBreaker | None,
 ) -> bool:
     """Handle exception and return True if we should retry, False otherwise."""
+    if isinstance(exc, SecurityError):
+        return False
     if circuit_breaker is not None:
         circuit_breaker._record_failure(exc)
     if retry_config is not None and attempt < max_attempts:
@@ -425,20 +434,6 @@ class SafeHttpClient:
         self._client_kwargs = client_kwargs  # type: ignore[misc]
         self._timeout = timeout
         self._client: httpx.AsyncClient | None = None
-        # Effective follow_redirects for the next request; request() sets it
-        # from the per-request kwarg or the client's own default.
-        self._follow_redirects = False
-
-    async def _ssrf_redirect_hook(self, response: httpx.Response) -> None:
-        """Revalidate each followed redirect target with guard_ssrf."""
-        if not self._ssrf_protection or not self._follow_redirects:
-            return
-        target = _redirect_target(response)
-        if target is None:
-            return
-        check = _check_ssrf(target, self._ssrf_protection)
-        if isinstance(check, Err):
-            raise check.err_value
 
     async def __aenter__(self) -> SafeHttpClient:
         """Enter the async context manager."""
@@ -448,8 +443,16 @@ class SafeHttpClient:
                 "Install with: pip install taipanstack[bridges-http]"
             )
             raise ImportError(msg)
-        hooks = dict(self._client_kwargs.get("event_hooks") or {})  # type: ignore[misc]
-        hooks.setdefault("response", []).append(self._ssrf_redirect_hook)  # type: ignore[misc]
+        raw_hooks = self._client_kwargs.get("event_hooks") or {}  # type: ignore[misc]
+        hooks = {  # type: ignore[misc]
+            event: list(callbacks)  # type: ignore[misc]
+            for event, callbacks in raw_hooks.items()  # type: ignore[misc]
+        }
+        hook = _make_ssrf_redirect_hook(
+            self._ssrf_protection,
+            _FOLLOW_REDIRECTS_CTX.get,
+        )
+        hooks.setdefault("response", []).append(hook)  # type: ignore[misc]
         client_kwargs: HttpClientKwargs = {
             **self._client_kwargs,  # type: ignore[misc]
             "event_hooks": hooks,
@@ -498,7 +501,7 @@ class SafeHttpClient:
             return precondition_err
 
         # Per-request kwarg wins; otherwise the client's own default.
-        self._follow_redirects = bool(
+        follow_redirects = bool(
             kwargs.get("follow_redirects", self._client.follow_redirects)
         )
 
@@ -512,12 +515,16 @@ class SafeHttpClient:
             response = await request_func(method, url, **kwargs)
             return response
 
-        return await _execute_with_retries(
-            _do_request,
-            self._retry_config,
-            self._circuit_breaker,
-            self._retryable_status_codes,
-        )
+        token = _FOLLOW_REDIRECTS_CTX.set(follow_redirects)
+        try:
+            return await _execute_with_retries(
+                _do_request,
+                self._retry_config,
+                self._circuit_breaker,
+                self._retryable_status_codes,
+            )
+        finally:
+            _FOLLOW_REDIRECTS_CTX.reset(token)
 
     async def get(
         self,

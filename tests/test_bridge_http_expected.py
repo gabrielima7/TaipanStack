@@ -718,6 +718,8 @@ class TestSsrfRedirectGuard:
                 return httpx.Response(
                     302, headers={"location": "/final"}, request=request
                 )
+            if request.url.path == "/no-location":
+                return httpx.Response(302, request=request)
             return httpx.Response(200, text="ok", request=request)
 
         return handler
@@ -808,3 +810,89 @@ class TestSsrfRedirectGuard:
         assert isinstance(result, Ok)
         assert result.ok_value.status_code == 302
         assert seen == [f"{self._PUBLIC_HOST}/start"]
+
+    @pytest.mark.asyncio
+    async def test_redirect_without_location_header_ignored(self) -> None:
+        """302 without Location header is not treated as a redirect target."""
+        from taipanstack.bridges.http_bridge import safe_request
+
+        seen: list[str] = []
+        with self._patched_client(self._handler(seen)):
+            result = await safe_request(
+                "GET", f"{self._PUBLIC_HOST}/no-location", follow_redirects=True
+            )
+
+        assert isinstance(result, Ok)
+        assert result.ok_value.status_code == 302
+        assert seen == [f"{self._PUBLIC_HOST}/no-location"]
+
+    @pytest.mark.asyncio
+    async def test_concurrent_requests_isolate_follow_redirects(self) -> None:
+        """Concurrent tasks on one SafeHttpClient do not race on follow_redirects."""
+        import asyncio
+
+        from taipanstack.bridges.http_bridge import SafeHttpClient
+
+        seen: list[str] = []
+        with self._patched_client(self._handler(seen)):
+            async with SafeHttpClient() as client:
+                res_follow, res_no_follow = await asyncio.gather(
+                    client.get(f"{self._PUBLIC_HOST}/start", follow_redirects=True),
+                    client.get(f"{self._PUBLIC_HOST}/start", follow_redirects=False),
+                )
+
+        assert isinstance(res_follow, Err)
+        assert isinstance(res_follow.err_value, SecurityError)
+        assert isinstance(res_no_follow, Ok)
+        assert res_no_follow.ok_value.status_code == 302
+        assert seen == [f"{self._PUBLIC_HOST}/start", f"{self._PUBLIC_HOST}/start"]
+
+    @pytest.mark.asyncio
+    async def test_ssrf_redirect_error_fails_fast_without_retry_or_cb_poisoning(
+        self,
+    ) -> None:
+        """SecurityError from a blocked redirect is not retried or counted by CB."""
+        from taipanstack.bridges.http_bridge import safe_request
+
+        seen: list[str] = []
+        cb = CircuitBreaker(name="ssrf-redirect-cb", failure_threshold=2)
+        retry = RetryConfig(max_attempts=3, initial_delay=0.0)
+        with self._patched_client(self._handler(seen)):
+            result = await safe_request(
+                "GET",
+                f"{self._PUBLIC_HOST}/start",
+                follow_redirects=True,
+                retry_config=retry,
+                circuit_breaker=cb,
+            )
+
+        assert isinstance(result, Err)
+        assert isinstance(result.err_value, SecurityError)
+        assert seen == [f"{self._PUBLIC_HOST}/start"]
+        assert cb.failure_count == 0
+
+    @pytest.mark.asyncio
+    async def test_safe_http_client_does_not_mutate_caller_event_hooks(self) -> None:
+        """Re-entering SafeHttpClient does not mutate caller hooks or duplicate ours."""
+        from taipanstack.bridges.http_bridge import SafeHttpClient
+
+        caller_calls: list[int] = []
+
+        async def _caller_hook(response: httpx.Response) -> None:
+            caller_calls.append(response.status_code)
+
+        caller_response_hooks = [_caller_hook]
+        seen: list[str] = []
+        with self._patched_client(self._handler(seen)):
+            client = SafeHttpClient(
+                event_hooks={"response": caller_response_hooks},
+            )
+            async with client:
+                res1 = await client.get(f"{self._PUBLIC_HOST}/final")
+            async with client:
+                res2 = await client.get(f"{self._PUBLIC_HOST}/final")
+
+        assert isinstance(res1, Ok)
+        assert isinstance(res2, Ok)
+        assert caller_response_hooks == [_caller_hook]
+        assert caller_calls == [200, 200]
