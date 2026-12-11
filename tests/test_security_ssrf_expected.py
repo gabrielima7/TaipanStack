@@ -256,11 +256,10 @@ class TestGuardSsrfSafeUrls:
             )
         assert result.is_ok()
 
-    def test_security_ssrf_invalid_ip_in_addr_info_skipped(
+    def test_security_ssrf_invalid_ip_in_addr_info_fails_closed(
         self,
     ) -> None:
-        """Invalid IP strings inside addr_info are skipped gracefully."""
-        # Simulate a malformed entry followed by a safe public IP
+        """Invalid IP strings inside addr_info must fail closed."""
         bad_entry = (socket.AF_INET, socket.SOCK_STREAM, 0, "", ("not-an-ip", 0))
         good_entry = (socket.AF_INET, socket.SOCK_STREAM, 0, "", ("93.184.216.34", 0))
         with patch(
@@ -268,7 +267,7 @@ class TestGuardSsrfSafeUrls:
             return_value=[bad_entry, good_entry],
         ):
             result = guard_ssrf("https://example.com/")
-        assert result.is_ok()
+        assert result.is_err()
 
 
 class TestGuardSsrfErrorAttrs:
@@ -371,3 +370,34 @@ def test_security_ssrf_guard_ssrf_invalid_control_characters() -> None:
         assert isinstance(result.unwrap_err(), SecurityError)
         assert result.unwrap_err().guard_name == "ssrf"
         assert "URL contains invalid characters" in str(result.unwrap_err())
+
+
+def test_security_ssrf_blocks_cgnat_address() -> None:
+    """CGNAT range (100.64.0.0/10) must be blocked as non-global."""
+    cgnat_entry = [(socket.AF_INET, socket.SOCK_STREAM, 0, "", ("100.64.0.1", 0))]
+    with patch(
+        "taipanstack.security.guards.socket.getaddrinfo",
+        return_value=cgnat_entry,
+    ):
+        result = guard_ssrf("http://cgnat.example.com/")
+    assert result.is_err()
+
+
+def test_security_ssrf_allows_percent_encoded_space_rejects_controls() -> None:
+    """Percent-encoded %20 in path/query is allowed, while encoded controls are rejected."""
+    public_entry = [(socket.AF_INET, socket.SOCK_STREAM, 0, "", ("93.184.216.34", 0))]
+    with patch(
+        "taipanstack.security.guards.socket.getaddrinfo",
+        return_value=public_entry,
+    ):
+        ok_res = guard_ssrf("https://example.com/my%20file?q=hello%20world")
+    assert ok_res.is_ok()
+
+    for bad_url in (
+        "https://example.com/a%0ab",
+        "https://example.com/a%00b",
+        "https://example.com/a%7fb",
+        "https://example.com/raw space",
+    ):
+        err_res = guard_ssrf(bad_url)
+        assert err_res.is_err(), f"Expected rejection for {bad_url}"

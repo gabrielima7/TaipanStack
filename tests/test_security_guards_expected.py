@@ -289,7 +289,7 @@ class TestGuardEnvVariable:
         from taipanstack.security.guards import guard_env_variable
 
         monkeypatch.setenv("API_TOKEN", "secret_token")
-        with pytest.raises(SecurityError, match="potentially sensitive"):
+        with pytest.raises(SecurityError, match="not in allowed list"):
             guard_env_variable("API_TOKEN", allowed_names=["SAFE_VAR"])
 
     def test_security_guards_allowed_names_override(
@@ -644,7 +644,7 @@ def test_security_guards_env_variable_allowed_names_empty_list():
 
     from taipanstack.security.guards import SecurityError, guard_env_variable
 
-    with pytest.raises(SecurityError, match="potentially sensitive"):
+    with pytest.raises(SecurityError, match="not in allowed list"):
         guard_env_variable("MY_TOKEN", allowed_names=[])
 
 
@@ -677,8 +677,8 @@ def test_security_guards_file_extension_cleaning_empty_clean_name():
 def test_security_guards_ssrf_ip_is_safe_value_error():
     from taipanstack.security.guards import _is_ip_safe
 
-    # Check what happens when ip_address gets invalid IP
-    assert _is_ip_safe("invalid_ip") is True
+    # Invalid IP must fail closed
+    assert _is_ip_safe("invalid_ip") is False
 
 
 def test_security_guards_ssrf_url_invalid_characters() -> None:
@@ -709,3 +709,47 @@ def test_security_guards_ssrf_url_invalid_characters_branch() -> None:
     result = guard_ssrf("http://example.com/\x7f")
     assert isinstance(result, Err)
     assert "URL contains invalid characters" in str(result.err_value)
+
+
+def test_security_guards_command_path_bypass_blocked() -> None:
+    """Path-qualified commands must match allowed_commands verbatim, not by basename."""
+    with pytest.raises(SecurityError, match="not in allowed list"):
+        guard_command_injection(["/tmp/evil/python", "-V"], allowed_commands=["python"])
+
+    with pytest.raises(SecurityError, match="not in allowed list"):
+        guard_command_injection(
+            [r"C:\evil\python", "-V"], allowed_commands=["python"]
+        )
+
+    assert guard_command_injection(
+        ["/usr/bin/python", "-V"], allowed_commands=["/usr/bin/python"]
+    ) == ["/usr/bin/python", "-V"]
+
+
+def test_security_guards_env_allowlist_strict_and_overrides(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """allowed_names enforces strict allowlist, overrides defaults, respects explicit denied_names."""
+    from taipanstack.security.guards import guard_env_variable
+
+    monkeypatch.setenv("SAFE_VAR", "val")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "aws_val")
+    monkeypatch.setenv("MY_TOKEN", "tok_val")
+
+    # Non-sensitive variable not in allowed_names must be rejected
+    with pytest.raises(SecurityError, match="not in allowed list"):
+        guard_env_variable("SAFE_VAR", allowed_names=["OTHER_VAR"])
+
+    # Default-denied variable explicitly in allowed_names is permitted
+    assert (
+        guard_env_variable(
+            "AWS_SECRET_ACCESS_KEY", allowed_names=["AWS_SECRET_ACCESS_KEY"]
+        )
+        == "aws_val"
+    )
+
+    # Explicit denied_names still blocks even if also in allowed_names
+    with pytest.raises(SecurityError, match="denied"):
+        guard_env_variable(
+            "MY_TOKEN", allowed_names=["MY_TOKEN"], denied_names=["MY_TOKEN"]
+        )
