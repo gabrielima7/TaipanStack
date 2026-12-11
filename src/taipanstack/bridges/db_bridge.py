@@ -152,7 +152,7 @@ class ResilientDatabase:
         try:
             async with AsyncSession(self._engine) as session:  # type: ignore[misc]
                 result = await session.execute(statement, **kwargs)  # type: ignore[misc]
-                if commit and hasattr(session, "commit"):
+                if commit and hasattr(session, "commit"):  # type: ignore[misc]
                     await session.commit()  # type: ignore[misc]
                 if self._circuit_breaker is not None:
                     self._circuit_breaker._record_success()
