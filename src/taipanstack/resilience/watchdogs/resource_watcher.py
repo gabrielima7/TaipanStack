@@ -5,6 +5,7 @@ When usage breaches configurable thresholds, invokes a callback
 so the application can react (e.g. tighten rate limits).
 """
 
+import asyncio
 import logging
 import math
 import time
@@ -166,7 +167,7 @@ class ResourceWatcher(BaseWatcher):
 
     async def _run(self) -> None:
         """Execute a single resource check cycle."""
-        result = check_resources()
+        result = await asyncio.to_thread(check_resources)
         if isinstance(result, Ok):
             self._handle_snapshot(result.ok_value)
         else:

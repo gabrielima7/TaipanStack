@@ -219,7 +219,7 @@ class Bulkhead:
 
         """
         # Check queue capacity
-        if self._queued >= self._max_queue:
+        if self._active + self._queued >= self._max_concurrent + self._max_queue:
             return Err(
                 BulkheadFullError(
                     self.name,

@@ -124,6 +124,7 @@ class ResilienceOrchestrator(Generic[T]):
             self._breaker = None
         else:
             self._breaker = breaker
+            self._adaptive_breaker = None
         return self
 
     def with_retry(
@@ -216,7 +217,7 @@ class ResilienceOrchestrator(Generic[T]):
         **kwargs: P.kwargs,
     ) -> Result[T, Exception]:
         """Execute through the bulkhead layer."""
-        if bh.queued >= bh._max_queue:
+        if bh.active + bh.queued >= bh._max_concurrent + bh._max_queue:
             result: Result[T, Exception] = Err(
                 BulkheadFullError(bh.name, bh._max_concurrent, bh._max_queue),
             )
@@ -296,11 +297,11 @@ class ResilienceOrchestrator(Generic[T]):
         elif self._breaker is not None:
             self._breaker._record_success()
 
-    def _record_success_outcome(self, attempt: int) -> None:
+    def _record_success_outcome(self, attempt: int, elapsed: float = 0.0) -> None:
         """Record a successful execution outcome."""
         self._record_breaker_success()
         if self._adaptive_retry is not None:
-            self._adaptive_retry.record_outcome(attempt, True, 0.0)
+            self._adaptive_retry.record_outcome(attempt, True, elapsed)
 
     def _record_breaker_failure(self, error: Exception) -> None:
         if self._adaptive_breaker is not None:
@@ -308,11 +309,13 @@ class ResilienceOrchestrator(Generic[T]):
         elif self._breaker is not None:
             self._breaker._record_failure(error)
 
-    def _record_failure_outcome(self, error: Exception, attempt: int) -> None:
+    def _record_failure_outcome(
+        self, error: Exception, attempt: int, elapsed: float = 0.0
+    ) -> None:
         """Record a failed execution outcome."""
         self._record_breaker_failure(error)
         if self._adaptive_retry is not None:
-            self._adaptive_retry.record_outcome(attempt, False, 0.0)
+            self._adaptive_retry.record_outcome(attempt, False, elapsed)
 
     def _calculate_retry_delay(self, attempt: int) -> float:
         """Calculate the retry delay for the given attempt."""
@@ -339,13 +342,15 @@ class ResilienceOrchestrator(Generic[T]):
         error: Exception,
         attempt: int,
         max_attempts: int,
-    ) -> bool:
-        self._record_failure_outcome(error, attempt)
+        last_delay: float = 0.0,
+    ) -> tuple[bool, float]:
+        self._record_failure_outcome(error, attempt, last_delay)
         if self._retry_config is not None and attempt < max_attempts:
             delay = self._calculate_retry_delay(attempt)
-            await asyncio.sleep(min(delay, 3600.0))
-            return True
-        return False
+            actual_delay = min(delay, 3600.0)
+            await asyncio.sleep(actual_delay)
+            return True, actual_delay
+        return False, 0.0
 
     def _handle_circuit_breaker_open(
         self,
@@ -360,6 +365,7 @@ class ResilienceOrchestrator(Generic[T]):
     async def _execute_single_attempt(
         self,
         attempt: int,
+        last_delay: float,
         fn: Callable[P, Awaitable[T]],
         *args: P.args,
         **kwargs: P.kwargs,
@@ -367,7 +373,7 @@ class ResilienceOrchestrator(Generic[T]):
         """Execute a single attempt including timeout."""
         result = await self._execute_with_timeout(fn, *args, **kwargs)
         if isinstance(result, Ok):
-            self._record_success_outcome(attempt)
+            self._record_success_outcome(attempt, last_delay)
         return result
 
     def _check_circuit_breaker_for_attempt(
@@ -382,10 +388,10 @@ class ResilienceOrchestrator(Generic[T]):
 
     def _check_cb_res(
         self, cb_res: Result[T, Exception] | None
-    ) -> tuple[bool, Exception] | Result[T, Exception] | None:
+    ) -> tuple[bool, Exception, float] | Result[T, Exception] | None:
         if cb_res is not None:
             if isinstance(cb_res, Err):
-                return False, cb_res.err_value
+                return False, cb_res.err_value, 0.0
             return cb_res
         return None
 
@@ -393,45 +399,49 @@ class ResilienceOrchestrator(Generic[T]):
         self,
         attempt: int,
         max_attempts: int,
+        last_delay: float,
         fn: Callable[P, Awaitable[T]],
         *args: P.args,
         **kwargs: P.kwargs,
-    ) -> Result[T, Exception] | tuple[bool, Exception]:
+    ) -> Result[T, Exception] | tuple[bool, Exception, float]:
         """Process a single retry attempt including circuit breaker check."""
         cb_res = self._check_circuit_breaker_for_attempt(attempt)
         cb_check = self._check_cb_res(cb_res)
         if cb_check is not None:
             return cb_check
 
-        result = await self._execute_single_attempt(attempt, fn, *args, **kwargs)
+        result = await self._execute_single_attempt(
+            attempt, last_delay, fn, *args, **kwargs
+        )
         if isinstance(result, Ok):
             return result
 
         last_error = result.err_value
-        should_continue = await self._handle_retry_failure(
-            last_error, attempt, max_attempts
+        should_continue, next_delay = await self._handle_retry_failure(
+            last_error, attempt, max_attempts, last_delay
         )
-        return should_continue, last_error
+        return should_continue, last_error, next_delay
 
     def _evaluate_retry_outcome(
-        self, outcome: Result[T, Exception] | tuple[bool, Exception]
-    ) -> tuple[bool, Exception, Result[T, Exception] | None]:
+        self, outcome: Result[T, Exception] | tuple[bool, Exception, float]
+    ) -> tuple[bool, Exception, Result[T, Exception] | None, float]:
         if not isinstance(outcome, tuple):
-            return True, RuntimeError("Success"), outcome
+            return True, RuntimeError("Success"), outcome, 0.0
 
-        should_continue, last_error = outcome
-        return not should_continue, last_error, None
+        should_continue, last_error, next_delay = outcome
+        return not should_continue, last_error, None, next_delay
 
     async def _handle_retry_loop_outcome(
         self,
         attempt: int,
         max_attempts: int,
+        last_delay: float,
         fn: Callable[P, Awaitable[T]],
         *args: P.args,
         **kwargs: P.kwargs,
-    ) -> tuple[bool, Exception, Result[T, Exception] | None]:
+    ) -> tuple[bool, Exception, Result[T, Exception] | None, float]:
         outcome = await self._process_retry_attempt(
-            attempt, max_attempts, fn, *args, **kwargs
+            attempt, max_attempts, last_delay, fn, *args, **kwargs
         )
         return self._evaluate_retry_outcome(outcome)
 
@@ -450,10 +460,16 @@ class ResilienceOrchestrator(Generic[T]):
         **kwargs: P.kwargs,
     ) -> tuple[Result[T, Exception] | None, Exception]:
         last_error: Exception = RuntimeError("Execution failed")
+        last_delay: float = 0.0
 
         for attempt in range(1, max_attempts + 1):
-            is_finished, last_error, result = await self._handle_retry_loop_outcome(
-                attempt, max_attempts, fn, *args, **kwargs
+            (
+                is_finished,
+                last_error,
+                result,
+                last_delay,
+            ) = await self._handle_retry_loop_outcome(
+                attempt, max_attempts, last_delay, fn, *args, **kwargs
             )
             if self._check_retry_loop_break(is_finished, result):
                 return result, last_error
