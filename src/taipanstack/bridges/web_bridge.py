@@ -224,8 +224,8 @@ class TaipanMiddleware:
             return False
 
         logger.warning("Rate limit exceeded for request")
-        time_window = getattr(self._rate_limiter, "time_window", None)
-        capacity = getattr(self._rate_limiter, "capacity", None)
+        time_window: object = getattr(self._rate_limiter, "time_window", None)
+        capacity: object = getattr(self._rate_limiter, "capacity", None)
         if (
             isinstance(time_window, (int, float))
             and isinstance(capacity, (int, float))

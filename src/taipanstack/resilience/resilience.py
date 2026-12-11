@@ -235,16 +235,13 @@ def run_with_daemon_thread_timeout(
 
     result: list[T] = []
     exception: list[BaseException] = []
-    released = False
 
     def worker() -> None:
-        nonlocal released
         try:
             result.append(fn(*args, **kwargs))
         except BaseException as e:
             exception.append(e)
         finally:
-            released = True
             _TIMEOUT_THREAD_SEMAPHORE.release()
 
     try:
@@ -260,16 +257,13 @@ def run_with_daemon_thread_timeout(
 
     thread.join(timeout=seconds)
     if thread.is_alive():
-        raise _DaemonThreadTimeoutError(
-            f"Execution timed out after {seconds} seconds."
-        )
+        raise _DaemonThreadTimeoutError(f"Execution timed out after {seconds} seconds.")
 
     if exception:
         raise exception[0]
 
     if not result:
-        if not released:
-            _TIMEOUT_THREAD_SEMAPHORE.release()
+        _TIMEOUT_THREAD_SEMAPHORE.release()
         raise RuntimeError("Thread died abruptly without a result or exception")
 
     return result[0]

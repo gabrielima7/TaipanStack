@@ -250,8 +250,11 @@ class ResilientDatabase:
             max_attempts = self._retry_config.max_attempts
 
         return await self._execute_loop(
-            statement, max_attempts, commit=commit, **kwargs
-        )  # type: ignore[misc]
+            statement,  # type: ignore[misc]
+            max_attempts,
+            commit=commit,
+            **kwargs,
+        )
 
 
 class ResilientRedis:

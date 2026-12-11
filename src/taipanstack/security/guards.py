@@ -479,23 +479,14 @@ def _check_env_denied(
         )
 
 
-def _is_env_allowed(name_upper: str, allowed_names: Sequence[str] | None) -> bool:
-    if allowed_names is None:
-        return False
+def _is_env_allowed(name_upper: str, allowed_names: Sequence[str]) -> bool:
     allowed = {n.upper() for n in allowed_names}
     return name_upper in allowed
 
 
-def _check_env_sensitive(
-    name_upper: str,
-    name: str,
-    allowed_names: Sequence[str] | None,
-) -> None:
+def _check_env_sensitive(name_upper: str, name: str) -> None:
     """Check if the environment variable matches sensitive patterns."""
     if not _SENSITIVE_ENV_VAR_PATTERN.search(name_upper):
-        return
-
-    if _is_env_allowed(name_upper, allowed_names):
         return
 
     raise SecurityError(
@@ -579,7 +570,7 @@ def guard_env_variable(
             )
     else:
         _check_env_denied(name_upper, name, denied_names)
-        _check_env_sensitive(name_upper, name, allowed_names)
+        _check_env_sensitive(name_upper, name)
 
     # Get the variable
     value = os.environ.get(name)

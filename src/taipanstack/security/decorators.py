@@ -340,7 +340,7 @@ def _timeout_with_thread(
 ) -> R:
     """Implement timeout using a bounded daemon thread."""
     try:
-        return run_with_daemon_thread_timeout(func, seconds, *args, **kwargs)
+        return run_with_daemon_thread_timeout(func, seconds, *args, **kwargs)  # type: ignore[misc]
     except _DaemonThreadTimeoutError:
         raise OperationTimeoutError(seconds, func.__name__) from None  # type: ignore[misc]
 
