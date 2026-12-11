@@ -21,7 +21,6 @@ from taipanstack.core.result import Err, Ok, Result
 from taipanstack.resilience.circuit_breaker import (
     CircuitBreaker,
     CircuitBreakerError,
-    CircuitState,
 )
 from taipanstack.resilience.retry import RetryConfig, calculate_delay
 
@@ -55,7 +54,7 @@ def _breaker_is_open(cb: CircuitBreaker) -> CircuitBreakerError | None:
         Error if open, ``None`` otherwise.
 
     """
-    if cb.state is CircuitState.OPEN:
+    if not cb._should_attempt():
         return CircuitBreakerError(
             f"Circuit breaker '{cb.name}' is OPEN",
             state=cb.state,
@@ -146,11 +145,17 @@ class ResilientDatabase:
     async def _execute_single_attempt(  # type: ignore[no-any-unimported]
         self,
         statement: Executable,
+        *,
+        commit: bool = True,
         **kwargs: object,
     ) -> Result[SQLAlchemyResult[object], Exception]:
         try:
             async with AsyncSession(self._engine) as session:  # type: ignore[misc]
                 result = await session.execute(statement, **kwargs)  # type: ignore[misc]
+                if commit and hasattr(session, "commit"):  # type: ignore[misc]
+                    await session.commit()  # type: ignore[misc]
+                if self._circuit_breaker is not None:
+                    self._circuit_breaker._record_success()
                 return Ok(result)  # type: ignore[misc]
         except Exception as exc:
             return Err(exc)
@@ -160,9 +165,11 @@ class ResilientDatabase:
         statement: Executable,
         attempt: int,
         max_attempts: int,
+        *,
+        commit: bool = True,
         **kwargs: object,
     ) -> Result[SQLAlchemyResult[object], Exception] | tuple[bool, Exception]:
-        result = await self._execute_single_attempt(statement, **kwargs)  # type: ignore[misc]
+        result = await self._execute_single_attempt(statement, commit=commit, **kwargs)  # type: ignore[misc]
         if isinstance(result, Ok):  # type: ignore[misc]
             return result  # type: ignore[misc]
 
@@ -176,16 +183,23 @@ class ResilientDatabase:
         self,
         statement: Executable,
         max_attempts: int,
+        *,
+        commit: bool = True,
         **kwargs: object,
     ) -> Result[SQLAlchemyResult[object], Exception]:
         """Execute the retry loop for database operations."""
         last_error: Exception = RuntimeError("Database execute failed")
 
         for attempt in range(1, max_attempts + 1):
+            if attempt > 1 and self._circuit_breaker is not None:
+                cb_err = _breaker_is_open(self._circuit_breaker)
+                if cb_err is not None:
+                    return Err(cb_err)
             outcome = await self._process_attempt(  # type: ignore[misc]
                 statement,  # type: ignore[misc]
                 attempt,
                 max_attempts,
+                commit=commit,
                 **kwargs,
             )
             if not isinstance(outcome, tuple):  # type: ignore[misc]
@@ -200,12 +214,15 @@ class ResilientDatabase:
     async def execute(  # type: ignore[no-any-unimported]
         self,
         statement: Executable,
+        *,
+        commit: bool = True,
         **kwargs: object,
     ) -> Result[SQLAlchemyResult[object], Exception]:
         """Execute a SQL statement with resilience.
 
         Args:
             statement: SQLAlchemy statement to execute.
+            commit: Whether to commit the session after execution.
             **kwargs: Passed to ``session.execute``.
 
         Returns:
@@ -224,7 +241,12 @@ class ResilientDatabase:
         if self._retry_config is not None:
             max_attempts = self._retry_config.max_attempts
 
-        return await self._execute_loop(statement, max_attempts, **kwargs)  # type: ignore[misc]
+        return await self._execute_loop(
+            statement,  # type: ignore[misc]
+            max_attempts,
+            commit=commit,
+            **kwargs,
+        )
 
 
 class ResilientRedis:
@@ -281,6 +303,8 @@ class ResilientRedis:
         try:
             fn = getattr(self._client, command.lower())  # type: ignore[misc]
             result = await fn(*args)  # type: ignore[misc]
+            if self._circuit_breaker is not None:
+                self._circuit_breaker._record_success()
             return Ok(result)  # type: ignore[misc]
         except Exception as exc:
             logger.warning("Redis command '%s' failed: %s", command, exc)

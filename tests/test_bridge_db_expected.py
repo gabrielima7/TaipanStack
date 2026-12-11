@@ -281,3 +281,176 @@ def test_bridge_db_success_coverage():
         if original_db_bridge:
             sys.modules["taipanstack.bridges.db_bridge"] = original_db_bridge
         importlib.reload(db_bridge)
+
+
+class TestDbBridgeRegressions:
+    """Targeted regression tests for commit and circuit breaker recovery."""
+
+    @pytest.mark.asyncio
+    async def test_bridge_db_execute_commits_session(self) -> None:
+        """Successful DB execution commits the AsyncSession."""
+        mock_session = _setup_sqlalchemy_mock()
+        try:
+            with patch.object(db_mod, "_HAS_SQLALCHEMY", True):
+                db = ResilientDatabase(engine=MagicMock())
+                result = await db.execute("INSERT INTO t VALUES (1)")
+
+            assert isinstance(result, Ok)
+            mock_session.commit.assert_awaited_once()
+        finally:
+            _teardown_sqlalchemy_mock()
+
+    @pytest.mark.asyncio
+    async def test_bridge_db_circuit_breaker_recovers_open_to_closed(self) -> None:
+        """DB circuit breaker transitions OPEN -> HALF_OPEN -> CLOSED on success."""
+        from taipanstack.resilience.circuit_breaker import CircuitState
+
+        breaker = CircuitBreaker(
+            name="db-recover",
+            failure_threshold=1,
+            success_threshold=1,
+            timeout=0.0,
+        )
+        breaker._record_failure(ConnectionError("down"))
+        assert breaker.state is CircuitState.OPEN
+
+        _setup_sqlalchemy_mock()
+        try:
+            with patch.object(db_mod, "_HAS_SQLALCHEMY", True):
+                db = ResilientDatabase(engine=MagicMock(), circuit_breaker=breaker)
+                result = await db.execute("SELECT 1")
+
+            assert isinstance(result, Ok)
+            assert breaker.state is CircuitState.CLOSED
+        finally:
+            _teardown_sqlalchemy_mock()
+
+    @pytest.mark.asyncio
+    async def test_bridge_redis_circuit_breaker_recovers_open_to_closed(self) -> None:
+        """Redis circuit breaker transitions OPEN -> HALF_OPEN -> CLOSED on success."""
+        from taipanstack.resilience.circuit_breaker import CircuitState
+
+        breaker = CircuitBreaker(
+            name="redis-recover",
+            failure_threshold=1,
+            success_threshold=1,
+            timeout=0.0,
+        )
+        breaker._record_failure(ConnectionError("down"))
+        assert breaker.state is CircuitState.OPEN
+
+        mock_client = AsyncMock()
+        mock_client.get = AsyncMock(return_value=b"ok")
+
+        with patch.object(db_mod, "_HAS_REDIS", True):
+            r = ResilientRedis(client=mock_client, circuit_breaker=breaker)
+            result = await r.execute("GET", "key")
+
+        assert isinstance(result, Ok)
+        assert breaker.state is CircuitState.CLOSED
+
+    @pytest.mark.asyncio
+    async def test_bridge_db_execute_commit_false_skips_commit(self) -> None:
+        """Passing commit=False skips session.commit()."""
+        mock_session = _setup_sqlalchemy_mock()
+        try:
+            with patch.object(db_mod, "_HAS_SQLALCHEMY", True):
+                db = ResilientDatabase(engine=MagicMock())
+                result = await db.execute("SELECT 1", commit=False)
+
+            assert isinstance(result, Ok)
+            mock_session.commit.assert_not_awaited()
+        finally:
+            _teardown_sqlalchemy_mock()
+
+
+@pytest.mark.asyncio
+async def test_bridge_db_retry_aborts_when_circuit_breaker_opens() -> None:
+    """DB retry loop stops immediately once circuit breaker opens on attempt 1."""
+    from taipanstack.bridges.db_bridge import ResilientDatabase
+    from taipanstack.resilience.circuit_breaker import CircuitBreakerError
+
+    cb = CircuitBreaker(name="db-trip-mid-retry", failure_threshold=1, timeout=60.0)
+    calls = 0
+
+    mock_session = AsyncMock()
+
+    async def fail_exec(*args: object, **kwargs: object) -> object:
+        nonlocal calls
+        calls += 1
+        raise RuntimeError("db down")
+
+    mock_session.execute = fail_exec
+    mock_session.__aenter__ = AsyncMock(return_value=mock_session)
+    mock_session.__aexit__ = AsyncMock(return_value=False)
+
+    with (
+        patch("taipanstack.bridges.db_bridge._HAS_SQLALCHEMY", True),
+        patch(
+            "taipanstack.bridges.db_bridge.AsyncSession",
+            return_value=mock_session,
+            create=True,
+        ),
+    ):
+        db = ResilientDatabase(
+            MagicMock(),
+            circuit_breaker=cb,
+            retry_config=RetryConfig(
+                max_attempts=3, initial_delay=0.0, max_delay=0.0, jitter=False
+            ),
+        )
+        result = await db.execute(MagicMock())
+
+    assert isinstance(result, Err)
+    assert isinstance(result.err_value, CircuitBreakerError)
+    assert calls == 1
+
+
+@pytest.mark.asyncio
+async def test_bridge_db_retry_allows_half_open_probe_after_cooldown() -> None:
+    """When CB timeout elapses before retry, DB attempt 2 probes in HALF_OPEN."""
+    from taipanstack.bridges.db_bridge import ResilientDatabase
+    from taipanstack.resilience.circuit_breaker import CircuitState
+
+    cb = CircuitBreaker(
+        name="db-half-open-retry",
+        failure_threshold=1,
+        success_threshold=1,
+        timeout=0.0,
+    )
+    calls = 0
+
+    mock_session = AsyncMock()
+
+    async def flaky_exec(*args: object, **kwargs: object) -> object:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise RuntimeError("transient db error")
+        return "rows"
+
+    mock_session.execute = flaky_exec
+    mock_session.__aenter__ = AsyncMock(return_value=mock_session)
+    mock_session.__aexit__ = AsyncMock(return_value=False)
+
+    with (
+        patch("taipanstack.bridges.db_bridge._HAS_SQLALCHEMY", True),
+        patch(
+            "taipanstack.bridges.db_bridge.AsyncSession",
+            return_value=mock_session,
+            create=True,
+        ),
+    ):
+        db = ResilientDatabase(
+            MagicMock(),
+            circuit_breaker=cb,
+            retry_config=RetryConfig(
+                max_attempts=2, initial_delay=0.0, max_delay=0.0, jitter=False
+            ),
+        )
+        result = await db.execute(MagicMock())
+
+    assert isinstance(result, Ok)
+    assert result.ok_value == "rows"
+    assert calls == 2
+    assert cb.state is CircuitState.CLOSED

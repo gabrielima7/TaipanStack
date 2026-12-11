@@ -239,10 +239,21 @@ async def _execute_single_attempt(
             attempt,
             max_attempts,
         ):
+            if circuit_breaker is not None:
+                circuit_breaker._record_failure(
+                    RuntimeError(f"HTTP {response.status_code}")
+                )
             # Config is not None if we reach here
             delay = calculate_delay(attempt, cast(RetryConfig, retry_config))
             await asyncio.sleep(min(delay, 3600.0))
             return True
+        if circuit_breaker is not None:
+            if response.status_code in retryable_status_codes:
+                circuit_breaker._record_failure(
+                    RuntimeError(f"HTTP {response.status_code}")
+                )
+            else:
+                circuit_breaker._record_success()
         return Ok(response)
     except Exception as exc:
         should_retry = await _handle_http_exception(
@@ -294,6 +305,10 @@ async def _execute_with_retries(
     last_error: Exception = RuntimeError("Request failed")
 
     for attempt in range(1, max_attempts + 1):
+        if attempt > 1 and circuit_breaker is not None:
+            cb_err = _check_circuit_breaker(circuit_breaker)
+            if cb_err is not None:
+                return Err(cb_err)
         outcome = await _execute_single_attempt(
             request_func,
             retry_config,
@@ -494,8 +509,16 @@ class SafeHttpClient:
         if self._client is None:
             return Err(RuntimeError("Client not initialised. Use 'async with'."))
 
+        base_url: object = getattr(self._client, "base_url", None)
+        scheme: object = getattr(base_url, "scheme", None)
+        join_fn: object = getattr(base_url, "join", None)
+        if isinstance(scheme, str) and str(base_url) and callable(join_fn):
+            target_url = str(join_fn(url))  # type: ignore[misc]
+        else:
+            target_url = url
+
         precondition_err = _check_preconditions(
-            url, self._ssrf_protection, self._circuit_breaker
+            target_url, self._ssrf_protection, self._circuit_breaker
         )
         if precondition_err is not None:
             return precondition_err

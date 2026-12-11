@@ -9,6 +9,7 @@ import asyncio
 import functools
 import inspect
 import math
+import threading
 import time
 from collections.abc import Awaitable, Callable
 from typing import ParamSpec, Protocol, TypeAlias, TypeVar, cast, overload
@@ -50,7 +51,9 @@ def _update_cache(
     ttl: float,
 ) -> None:
     if isinstance(result, Ok):
-        if len(cache) >= max_size:
+        if cache_key in cache:
+            del cache[cache_key]
+        elif len(cache) >= max_size:
             # Evict least recently used (first item)
             lru_key = next(iter(cache))
             del cache[lru_key]
@@ -59,23 +62,26 @@ def _update_cache(
 
 def _hash_sequence(
     val: tuple[object, ...] | list[object], depth: int
-) -> tuple[object, ...]:
-    return tuple(_make_hashable(item, depth) for item in val)
+) -> tuple[str, tuple[object, ...]]:
+    tag = "__list__" if isinstance(val, list) else "__tuple__"
+    return (tag, tuple(_make_hashable(item, depth) for item in val))
 
 
-def _hash_dict(val: dict[object, object], depth: int) -> tuple[object, ...]:
+def _hash_dict(val: dict[object, object], depth: int) -> tuple[str, tuple[object, ...]]:
     items = [
         (_make_hashable(k, depth), _make_hashable(v, depth)) for k, v in val.items()
     ]
     items.sort(key=lambda item: (type(item[0]).__name__, repr(item[0])))  # type: ignore[misc]
-    return tuple(items)
+    return ("__dict__", tuple(items))
 
 
-def _hash_set(val: set[object], depth: int) -> frozenset[object]:
-    return frozenset(_make_hashable(item, depth) for item in val)
+def _hash_set(val: set[object], depth: int) -> tuple[str, frozenset[object]]:
+    return ("__set__", frozenset(_make_hashable(item, depth) for item in val))
 
 
 def _dispatch_hashable(val: object, depth: int) -> object:
+    if isinstance(val, bool):
+        return ("__bool__", val)
     if isinstance(val, (tuple, list)):
         return _hash_sequence(val, depth + 1)
     if isinstance(val, dict):
@@ -187,6 +193,7 @@ def _execute_cached_async_wrapper(
 
                 result = await func(*args, **kwargs)
 
+                now = time.monotonic()
                 _update_cache(cache_key, result, cache, max_size, now, ttl)
                 return result
         finally:
@@ -198,6 +205,7 @@ def _execute_cached_async_wrapper(
 def _execute_cached_sync_wrapper(
     func: Callable[P, Result[T, E]],
     cache: CacheDict,
+    lock: threading.Lock,
     max_size: int,
     ttl: float,
 ) -> Callable[P, Result[T, E]]:
@@ -208,15 +216,17 @@ def _execute_cached_sync_wrapper(
             cast(tuple[object, ...], args),
             cast(dict[str, object], kwargs),
         )
-        now = time.monotonic()
-
-        hit, value = _check_cache(cache_key, cache, now)
-        if hit:
-            return Ok(cast(T, value))
+        with lock:
+            now = time.monotonic()
+            hit, value = _check_cache(cache_key, cache, now)
+            if hit:
+                return Ok(cast(T, value))
 
         result = func(*args, **kwargs)
 
-        _update_cache(cache_key, result, cache, max_size, now, ttl)
+        with lock:
+            now = time.monotonic()
+            _update_cache(cache_key, result, cache, max_size, now, ttl)
         return result
 
     return sync_wrapper
@@ -257,6 +267,7 @@ def cached(ttl: float, max_size: int = 1024) -> CacheDecorator:
     _cache: CacheDict = {}
     _locks: dict[CacheKey, asyncio.Lock] = {}
     _lock_waiters: dict[CacheKey, int] = {}
+    _sync_lock = threading.Lock()
 
     def decorator(
         func: Callable[P, Result[T, E]] | Callable[P, Awaitable[Result[T, E]]],
@@ -268,6 +279,8 @@ def cached(ttl: float, max_size: int = 1024) -> CacheDecorator:
             )
 
         func_sync = cast(Callable[P, Result[T, E]], func)
-        return _execute_cached_sync_wrapper(func_sync, _cache, max_size, ttl)
+        return _execute_cached_sync_wrapper(
+            func_sync, _cache, _sync_lock, max_size, ttl
+        )
 
     return cast(CacheDecorator, decorator)

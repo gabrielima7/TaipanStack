@@ -116,9 +116,9 @@ class TestSecureBaseModel:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """Test that data is returned verbatim when no regex is active."""
-        from taipanstack.security import models
+        from taipanstack.utils import logging as logging_mod
 
-        monkeypatch.setattr(models, "_SENSITIVE_KEY_REGEX", None)
+        monkeypatch.setattr(logging_mod, "_SENSITIVE_KEY_REGEX", None)
 
         class SimpleModel(SecureBaseModel):
             password: str
@@ -128,39 +128,62 @@ class TestSecureBaseModel:
         assert dumped["password"] == "will_not_be_masked"
 
     def test_security_models_max_recursion_depth(self) -> None:
-        from taipanstack.security.models import _mask_data
+        from taipanstack.security.models import _redact
 
         data: dict[str, object] = {}
         curr = data
         for _ in range(105):
             curr["test"] = {}
             curr = curr["test"]  # type: ignore
-        assert _mask_data(data)["test"] != {}
+        assert _redact(data)["test"] != {}
 
     def test_security_models_collection_types(self) -> None:
-        from taipanstack.security.models import _mask_set, _mask_tuple
+        from taipanstack.security.models import _redact
 
         data_tuple = ("password", "12345")
         data_set = {"password", "12345"}
-        _mask_tuple(data_tuple, 0)
-        _mask_set(data_set, 0)
+        assert _redact(data_tuple) == data_tuple
+        assert _redact(data_set) == data_set
 
     def test_security_models_collection_types_with_sensitive_keys(self) -> None:
-        from taipanstack.security.models import _mask_data
+        from taipanstack.security.models import _redact
 
         # Test tuple with dict inside that has sensitive keys
         data_tuple = ({"password": "secret_password"},)
-        masked_tuple = _mask_data(data_tuple, 0)
+        masked_tuple = _redact(data_tuple)
         assert isinstance(masked_tuple, tuple)
         assert masked_tuple[0]["password"] == REDACTED_VALUE
 
         # Test set with tuple inside (can't have dict in set)
         data_set = {("password", "secret_password")}
-        masked_set = _mask_data(data_set, 0)
+        masked_set = _redact(data_set)
         assert isinstance(masked_set, set)
 
-        # Also need to hit the exact lines for masking tuple/set containing dicts to trigger deep masking
-        # Let's trigger it by just running mask_collection directly with a tuple of dicts
-        from taipanstack.security.models import _mask_collection
+    def test_security_models_circular_reference_protection(self) -> None:
+        class Container(SecureBaseModel):
+            payload: object
 
-        _mask_collection(({"password": "sec"},), 0)
+        cyclic: dict[str, object] = {"password": "top_secret"}
+        cyclic["self"] = cyclic
+
+        model = Container(payload=cyclic)
+        dumped = model.model_dump()
+        assert dumped["payload"]["password"] == REDACTED_VALUE
+        assert "top_secret" not in str(dumped)
+        assert dumped["payload"]["self"]["self"] == REDACTED_VALUE
+
+    def test_security_models_shared_non_cyclic_reference_preserved(self) -> None:
+        class Container(SecureBaseModel):
+            payload: object
+
+        shared = {"city": "Fortaleza", "password": "secret"}
+        model = Container(payload={"billing": shared, "shipping": shared})
+        dumped = model.model_dump()
+        assert dumped["payload"]["billing"] == {
+            "city": "Fortaleza",
+            "password": REDACTED_VALUE,
+        }
+        assert dumped["payload"]["shipping"] == {
+            "city": "Fortaleza",
+            "password": REDACTED_VALUE,
+        }

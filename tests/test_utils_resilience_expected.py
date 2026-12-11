@@ -130,3 +130,59 @@ async def test_utils_resilience_timeout_async_expected() -> None:
     assert isinstance(res_err, Err)
     res_err_instance = res_err.err_value
     assert isinstance(res_err_instance, TimeoutError)
+
+
+@pytest.mark.asyncio
+async def test_timeout_async_propagates_normal_app_exception() -> None:
+    @timeout(1.0)
+    async def failing_async() -> Ok[str]:
+        raise ValueError("app boom")
+
+    with pytest.raises(ValueError, match="app boom"):
+        await failing_async()
+
+
+def test_timeout_sync_uses_bounded_daemon_thread() -> None:
+    import threading
+    from unittest import mock
+
+    from taipanstack.resilience import resilience as res_mod
+
+    thread_info: list[tuple[str, bool]] = []
+
+    @timeout(1.0)
+    def record_thread() -> Ok[str]:
+        cur = threading.current_thread()
+        thread_info.append((cur.name, cur.daemon))
+        return Ok("ok")
+
+    assert record_thread() == Ok("ok")
+    assert thread_info[-1][0].startswith("taipan-timeout")
+    assert thread_info[-1][1] is True
+    assert res_mod._TIMEOUT_MAX_THREADS <= 32
+
+    # Verify fail-fast when semaphore is saturated
+    saturated = threading.BoundedSemaphore(1)
+    assert saturated.acquire(blocking=False)
+    with mock.patch.object(res_mod, "_TIMEOUT_THREAD_SEMAPHORE", saturated):
+        res = record_thread()
+        assert isinstance(res, Err)
+        assert isinstance(res.unwrap_err(), RuntimeError)
+        assert "Thread exhaustion: Thread pool saturated" in str(res.unwrap_err())
+
+
+@pytest.mark.asyncio
+async def test_timeout_async_propagates_runtime_and_os_errors() -> None:
+    @timeout(1.0)
+    async def raise_runtime() -> Ok[str]:
+        raise RuntimeError("user async runtime boom")
+
+    @timeout(1.0)
+    async def raise_os() -> Ok[str]:
+        raise OSError("user async os boom")
+
+    with pytest.raises(RuntimeError, match="user async runtime boom"):
+        await raise_runtime()
+
+    with pytest.raises(OSError, match="user async os boom"):
+        await raise_os()

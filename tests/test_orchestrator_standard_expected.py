@@ -172,15 +172,30 @@ class TestResilienceOrchestrator:
     async def test_orchestrator_standard_orchestrator_bulkhead_queue_full_returns_err(
         self,
     ) -> None:
-        """Queue saturation returns a bulkhead error before execution starts."""
+        """Queue saturation returns a bulkhead error when active + queued is full."""
         orch = ResilienceOrchestrator("test").with_bulkhead(
             max_concurrent=1, max_queue=0
         )
+        started = asyncio.Event()
+        release = asyncio.Event()
+
+        async def blocking() -> str:
+            started.set()
+            await release.wait()
+            return "success"
+
+        t1 = asyncio.create_task(orch.execute(blocking))
+        await started.wait()
 
         result = await orch.execute(_ok_fn)
 
         assert isinstance(result, Err)
         assert "bulkhead" in str(result.err_value).lower()
+
+        release.set()
+        first_res = await t1
+        assert isinstance(first_res, Ok)
+        assert first_res.ok_value == "success"
 
     @pytest.mark.asyncio
     async def test_orchestrator_standard_orchestrator_bulkhead_acquire_timeout_returns_err(
@@ -364,3 +379,50 @@ async def test_orchestrator_standard_orchestrator_execute_timeout_result_err_ret
     assert res.is_err()
     assert isinstance(res.err_value, ValueError)
     assert str(res.err_value) == "inner_err"
+
+
+@pytest.mark.asyncio
+async def test_orchestrator_replace_adaptive_breaker_with_standard_breaker() -> None:
+    """Replacing an adaptive breaker with a standard breaker clears the adaptive one."""
+    ab = AdaptiveCircuitBreaker("adapt", min_throughput=1, target_error_rate=0.0)
+    ab.record_failure(RuntimeError("trip"))
+    std = CircuitBreaker(name="std", failure_threshold=5)
+
+    orch = (
+        ResilienceOrchestrator("swap")
+        .with_circuit_breaker(ab)
+        .with_circuit_breaker(std)
+    )
+
+    assert orch._adaptive_breaker is None
+    assert orch._breaker is std
+    result = await orch.execute(_ok_fn)
+    assert isinstance(result, Ok)
+    assert result.ok_value == "success"
+
+
+@pytest.mark.asyncio
+async def test_orchestrator_adaptive_retry_records_backoff_delay() -> None:
+    """AdaptiveRetry records backoff delay (0.0 on attempt 1, actual_delay on attempt 2)."""
+    ar = AdaptiveRetry(min_delay=0.01, max_delay=0.1, max_attempts=3)
+    calls = 0
+
+    async def flaky_slow() -> str:
+        nonlocal calls
+        calls += 1
+        await asyncio.sleep(0.03)
+        if calls == 1:
+            raise RuntimeError("first fail")
+        return "ok"
+
+    orch = ResilienceOrchestrator("elapsed").with_retry(ar)
+    result = await orch.execute(flaky_slow)
+    assert isinstance(result, Ok)
+    assert len(ar._outcomes) == 2
+    assert ar._outcomes[0].attempt == 1
+    assert ar._outcomes[0].success is False
+    assert ar._outcomes[0].elapsed == 0.0
+    assert ar._outcomes[1].attempt == 2
+    assert ar._outcomes[1].success is True
+    assert ar._outcomes[1].elapsed == pytest.approx(0.01)
+    assert ar._outcomes[1].elapsed > 0.0

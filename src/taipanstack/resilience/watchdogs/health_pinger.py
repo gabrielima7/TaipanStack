@@ -9,6 +9,7 @@ preventively.
 import asyncio
 import logging
 import math
+import time
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 
@@ -36,19 +37,24 @@ class HealthTarget:
     circuit_breaker: CircuitBreaker | None = None
 
 
-async def check_target(target: HealthTarget) -> Result[bool, Exception]:
+async def check_target(
+    target: HealthTarget,
+    *,
+    timeout: float = 10.0,
+) -> Result[bool, Exception]:
     """Run a single health check.
 
     Args:
         target: The target to check.
+        timeout: Maximum seconds to wait for the check.
 
     Returns:
         ``Ok(True)`` if healthy, ``Ok(False)`` if unhealthy,
-        ``Err`` if the check itself raises.
+        ``Err`` if the check itself raises or times out.
 
     """
     try:
-        healthy = await target.check()
+        healthy = await asyncio.wait_for(target.check(), timeout=timeout)
         return Ok(healthy)
     except Exception as exc:
         return Err(exc)
@@ -204,6 +210,7 @@ def _force_state_to_open(breaker: CircuitBreaker) -> bool:
         return False
     try:
         breaker._state.state = CircuitState.OPEN
+        breaker._state.last_failure_time = time.monotonic()
     finally:
         breaker._state.lock.release()
     breaker._notify_state_change(old_state, CircuitState.OPEN)

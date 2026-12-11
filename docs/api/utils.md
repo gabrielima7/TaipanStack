@@ -78,37 +78,4 @@ TaipanStack provides observability utilities for production applications.
       show_root_heading: false
       members_order: source
 
----
 
-## Circuit Breaker (Shim)
-
-> **Deprecated:** New code should import resilience modules directly from `taipanstack.resilience`.
-
-::: taipanstack.utils.circuit_breaker
-    options:
-      show_root_heading: false
-      members_order: source
-
----
-
-## Resilience (Shim)
-
-> **Deprecated:** New code should import resilience modules directly from `taipanstack.resilience`.
-
-::: taipanstack.utils.resilience
-    options:
-      show_root_heading: false
-      members_order: source
-
----
-
-## Retry (Shim)
-
-> **Deprecated:** New code should import resilience modules directly from `taipanstack.resilience`.
-
-::: taipanstack.utils.retry
-    options:
-      show_root_heading: false
-      members_order: source
-
----

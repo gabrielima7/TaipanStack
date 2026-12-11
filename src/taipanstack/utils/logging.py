@@ -81,29 +81,41 @@ def _redact_mapping(
     depth: int = 0,
 ) -> dict[KT, object]:
     """Redact a mapping object."""
-    seen.add(id(obj))
-    return {
-        k: (
-            REDACTED_VALUE
-            if _is_sensitive(k, _SENSITIVE_KEY_REGEX)
-            else _redact(v, seen, depth + 1)
-        )
-        for k, v in obj.items()
-    }
+    obj_id = id(obj)
+    seen.add(obj_id)
+    try:
+        return {
+            k: (
+                REDACTED_VALUE
+                if _is_sensitive(k, _SENSITIVE_KEY_REGEX)
+                else _redact(v, seen, depth + 1)
+            )
+            for k, v in obj.items()
+        }
+    finally:
+        seen.discard(obj_id)
 
 
 def _redact_list(obj: list[VT], seen: set[int], depth: int = 0) -> list[object]:
     """Redact a list object."""
-    seen.add(id(obj))
-    return [_redact(item, seen, depth + 1) for item in obj]
+    obj_id = id(obj)
+    seen.add(obj_id)
+    try:
+        return [_redact(item, seen, depth + 1) for item in obj]
+    finally:
+        seen.discard(obj_id)
 
 
 def _redact_tuple(
     obj: tuple[VT, ...], seen: set[int], depth: int = 0
 ) -> tuple[object, ...]:
     """Redact a tuple object."""
-    seen.add(id(obj))
-    return tuple(_redact(item, seen, depth + 1) for item in obj)
+    obj_id = id(obj)
+    seen.add(obj_id)
+    try:
+        return tuple(_redact(item, seen, depth + 1) for item in obj)
+    finally:
+        seen.discard(obj_id)
 
 
 def _is_unhashable(item: object) -> bool:
@@ -118,11 +130,15 @@ def _redact_set(
     obj: set[VT], seen: set[int], depth: int = 0
 ) -> set[object] | list[object]:
     """Redact a set object."""
-    seen.add(id(obj))
-    redacted_items = [_redact(item, seen, depth + 1) for item in obj]
-    if any(_is_unhashable(item) for item in redacted_items):
-        return redacted_items
-    return set(redacted_items)
+    obj_id = id(obj)
+    seen.add(obj_id)
+    try:
+        redacted_items = [_redact(item, seen, depth + 1) for item in obj]
+        if any(_is_unhashable(item) for item in redacted_items):
+            return redacted_items
+        return set(redacted_items)
+    finally:
+        seen.discard(obj_id)
 
 
 def _redact_iterable(obj: object, seen: set[int], depth: int = 0) -> object:

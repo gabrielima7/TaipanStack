@@ -217,3 +217,29 @@ def test_jwt_decode_audience_type_error():
     res = decode_jwt("token", "secret", algorithms=["HS256"], audience=[123])
     assert res.is_err()
     assert "strings" in str(res.err()).lower()
+
+
+def test_security_jwt_decode_frozenset_audience() -> None:
+    """decode_jwt accepts frozenset audiences and validates element types."""
+    secret = "super_secret_key_that_is_at_least_32_bytes_long"
+    exp_time = datetime.datetime.now(datetime.UTC) + datetime.timedelta(hours=1)
+    token = jwt.encode(
+        {"sub": "user_123", "aud": "my_app", "exp": exp_time},
+        secret,
+        algorithm="HS256",
+    )
+
+    ok_res = decode_jwt(
+        token, secret, algorithms=["HS256"], audience=frozenset({"my_app", "other"})
+    )
+    assert ok_res.is_ok()
+    assert ok_res.unwrap()["aud"] == "my_app"
+
+    bad_res = decode_jwt(
+        token,
+        secret,
+        algorithms=["HS256"],
+        audience=frozenset({123}),  # type: ignore[arg-type]
+    )
+    assert bad_res.is_err()
+    assert isinstance(bad_res.err_value, TypeError)

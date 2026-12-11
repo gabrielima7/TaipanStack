@@ -8,6 +8,7 @@ import asyncio
 import functools
 import inspect
 import math
+import os
 import threading
 from collections.abc import Awaitable, Callable
 from typing import ParamSpec, Protocol, TypeAlias, TypeVar, cast, overload
@@ -210,6 +211,65 @@ def _validate_timeout(seconds: float) -> Result[None, E] | None:
     return None
 
 
+_TIMEOUT_MAX_THREADS = min(32, (os.cpu_count() or 1) + 4)
+_TIMEOUT_THREAD_SEMAPHORE = threading.BoundedSemaphore(_TIMEOUT_MAX_THREADS)
+
+
+class _DaemonThreadTimeoutError(TimeoutError):
+    """Internal timeout raised when a daemon worker exceeds its deadline."""
+
+
+def run_with_daemon_thread_timeout(
+    fn: Callable[..., T],
+    seconds: float,
+    /,
+    *args: object,
+    **kwargs: object,
+) -> T:
+    """Run a callable in a bounded daemon thread with a timeout.
+
+    Uses a bounded semaphore to cap concurrent timeout threads and daemon
+    threads so timed-out workers never hang interpreter shutdown.
+    """
+    if not _TIMEOUT_THREAD_SEMAPHORE.acquire(blocking=False):
+        raise RuntimeError("Thread pool saturated")
+
+    result: list[T] = []
+    exception: list[BaseException] = []
+
+    def worker() -> None:
+        try:
+            result.append(fn(*args, **kwargs))
+        except BaseException as e:
+            exception.append(e)
+        finally:
+            _TIMEOUT_THREAD_SEMAPHORE.release()
+
+    try:
+        thread = threading.Thread(
+            target=worker,
+            name="taipan-timeout",
+            daemon=True,
+        )
+        thread.start()
+    except BaseException:
+        _TIMEOUT_THREAD_SEMAPHORE.release()
+        raise
+
+    thread.join(timeout=seconds)
+    if thread.is_alive():
+        raise _DaemonThreadTimeoutError(f"Execution timed out after {seconds} seconds.")
+
+    if exception:
+        raise exception[0]
+
+    if not result:
+        _TIMEOUT_THREAD_SEMAPHORE.release()
+        raise RuntimeError("Thread died abruptly without a result or exception")
+
+    return result[0]
+
+
 async def _run_async_with_timeout(
     func_coro: Callable[P, Awaitable[Result[T, TimeoutError | E]]],
     seconds: float,
@@ -223,9 +283,9 @@ async def _run_async_with_timeout(
         )
     except TimeoutError:
         return Err(TimeoutError(f"Execution timed out after {seconds} seconds."))
-    except asyncio.CancelledError:
+    except (asyncio.CancelledError, SystemExit, KeyboardInterrupt, GeneratorExit):
         raise
-    except BaseException as e:
+    except (MemoryError, OverflowError) as e:
         return _handle_timeout_exception(e, "Task")
 
 
@@ -246,48 +306,32 @@ def _execute_timeout_async_wrapper(
     return async_wrapper
 
 
-def _process_sync_timeout_result(
-    seconds: float,
-    thread: threading.Thread,
-    result: list[Result[T, TimeoutError | E]],
-    exception: list[BaseException],
-) -> Result[T, TimeoutError | E]:
-    if thread.is_alive():
-        return Err(TimeoutError(f"Execution timed out after {seconds} seconds."))
-
-    if exception:
-        raise exception[0]
-
-    if not result:
-        err_msg = "Thread died abruptly without a result or exception"
-        return Err(cast(E, RuntimeError(err_msg)))
-
-    return result[0]
-
-
 def _run_sync_with_timeout(
     func_sync: Callable[P, Result[T, TimeoutError | E]],
     seconds: float,
     *args: P.args,
     **kwargs: P.kwargs,
 ) -> Result[T, TimeoutError | E]:
-    result: list[Result[T, TimeoutError | E]] = []
-    exception: list[BaseException] = []
+    user_exception: list[BaseException] = []
 
-    def worker() -> None:
+    def _invoke() -> Result[T, TimeoutError | E] | None:
         try:
-            result.append(func_sync(*args, **kwargs))
-        except BaseException as e:
-            exception.append(e)
+            return func_sync(*args, **kwargs)
+        except BaseException as exc:
+            user_exception.append(exc)
+            return None
 
     try:
-        thread = threading.Thread(target=worker, daemon=True)
-        thread.start()
-        thread.join(timeout=seconds)
+        res = run_with_daemon_thread_timeout(_invoke, seconds)
+    except _DaemonThreadTimeoutError:
+        return Err(TimeoutError(f"Execution timed out after {seconds} seconds."))
     except BaseException as e:
         return _handle_timeout_exception(e, "Thread")
 
-    return _process_sync_timeout_result(seconds, thread, result, exception)
+    if user_exception:
+        raise user_exception[0]
+
+    return cast(Result[T, TimeoutError | E], res)
 
 
 def _execute_timeout_sync_wrapper(

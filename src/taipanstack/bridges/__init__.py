@@ -9,7 +9,6 @@ Sub-modules:
     db_bridge:   Resilient SQLAlchemy / Redis wrappers.
 """
 
-from taipanstack.bridges._imports import get_attr_or_err, require_dependency
 from taipanstack.bridges.db_bridge import ResilientDatabase, ResilientRedis
 from taipanstack.bridges.http_bridge import SafeHttpClient, safe_request
 from taipanstack.bridges.web_bridge import (
@@ -24,8 +23,6 @@ __all__ = (
     "SafeHttpClient",
     "SecurityHeadersConfig",
     "TaipanMiddleware",
-    "get_attr_or_err",
-    "require_dependency",
     "result_to_response",
     "safe_request",
 )

@@ -1,5 +1,8 @@
 """Utility modules for TaipanStack."""
 
+from taipanstack.resilience.resilience import fallback, timeout
+from taipanstack.resilience.retry import Retrier, RetryConfig, RetryError, retry
+
 from .cache import cached
 from .concurrency import OverloadError, limit_concurrency
 from .context import (
@@ -17,8 +20,6 @@ from .logging import (
     setup_logging,
 )
 from .rate_limit import RateLimiter, RateLimitError, rate_limit
-from .resilience import fallback, timeout
-from .retry import Retrier, RetryConfig, RetryError, retry
 from .serialization import default_encoder
 from .subprocess import SafeCommandResult, run_safe_command  # nosec B404
 

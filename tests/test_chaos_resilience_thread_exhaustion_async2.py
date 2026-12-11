@@ -33,6 +33,5 @@ async def test_chaos_resilience_thread_exhaustion_async2_chaos_resilience_resour
         raise OSError("too many open files")
 
     with mock.patch("asyncio.wait_for", side_effect=side_effect):
-        result = await my_func()
-        assert isinstance(result, Err)
-        assert "Resource exhaustion: too many open files" in str(result.unwrap_err())
+        with pytest.raises(OSError, match="too many open files"):
+            await my_func()

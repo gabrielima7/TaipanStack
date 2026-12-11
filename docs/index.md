@@ -20,6 +20,10 @@ hide:
 
 ## ✨ What's New
 
+### v0.8.0
+
+- See the [release notes](releases/v0.8.0.md) for details.
+
 ### v0.7.6
 
 - See the [release notes](releases/v0.7.6.md) for details.

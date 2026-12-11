@@ -215,3 +215,83 @@ def test_utils_cache_invalid_max_size() -> None:
         @cached(ttl=1.0, max_size=False)  # type: ignore
         def compute_sync_bool(val: int) -> Result[int, ValueError]:
             return Ok(val * 2)
+
+
+def test_utils_cache_key_type_tagging_no_collisions() -> None:
+    calls: list[object] = []
+
+    @cached(ttl=60.0)
+    def identify(val: object) -> Result[tuple[str, object], ValueError]:
+        calls.append(val)
+        return Ok((type(val).__name__, val))
+
+    assert identify([1, 2]) == Ok(("list", [1, 2]))
+    assert identify((1, 2)) == Ok(("tuple", (1, 2)))
+    assert identify({"a": 1}) == Ok(("dict", {"a": 1}))
+    assert identify([("a", 1)]) == Ok(("list", [("a", 1)]))
+    assert identify(True) == Ok(("bool", True))
+    assert identify(1) == Ok(("int", 1))
+    assert len(calls) == 6
+
+
+def test_utils_cache_sync_thread_safety() -> None:
+    import concurrent.futures
+
+    @cached(ttl=60.0, max_size=8)
+    def compute(val: int) -> Result[int, ValueError]:
+        return Ok(val * 3)
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+        futures = [pool.submit(compute, i % 16) for i in range(200)]
+        results = [f.result() for f in futures]
+
+    assert all(r == Ok((i % 16) * 3) for i, r in enumerate(results))
+
+
+def test_utils_cache_sync_ttl_starts_after_call() -> None:
+    call_count = 0
+
+    @cached(ttl=0.15)
+    def slow_sync(val: int) -> Result[int, ValueError]:
+        nonlocal call_count
+        call_count += 1
+        time.sleep(0.12)
+        return Ok(val)
+
+    assert slow_sync(1) == Ok(1)
+    assert call_count == 1
+    time.sleep(0.06)
+    assert slow_sync(1) == Ok(1)
+    assert call_count == 1
+
+
+@pytest.mark.asyncio
+async def test_utils_cache_async_ttl_starts_after_call() -> None:
+    call_count = 0
+
+    @cached(ttl=0.15)
+    async def slow_async(val: int) -> Result[int, ValueError]:
+        nonlocal call_count
+        call_count += 1
+        await asyncio.sleep(0.12)
+        return Ok(val)
+
+    assert await slow_async(1) == Ok(1)
+    assert call_count == 1
+    await asyncio.sleep(0.06)
+    assert await slow_async(1) == Ok(1)
+    assert call_count == 1
+
+
+def test_utils_cache_update_existing_key_does_not_evict_other_key() -> None:
+    """Overwriting an already-cached key at max_size must not evict an unrelated entry."""
+    from taipanstack.utils.cache import _update_cache
+
+    cache: dict[tuple[object, ...], tuple[float, object]] = {
+        ("k1",): (100.0, 1),
+        ("k2",): (100.0, 2),
+    }
+    _update_cache(("k2",), Ok(20), cache, max_size=2, now=10.0, ttl=60.0)
+    assert len(cache) == 2
+    assert ("k1",) in cache
+    assert cache[("k2",)][1] == 20
