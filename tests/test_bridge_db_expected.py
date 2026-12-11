@@ -281,3 +281,84 @@ def test_bridge_db_success_coverage():
         if original_db_bridge:
             sys.modules["taipanstack.bridges.db_bridge"] = original_db_bridge
         importlib.reload(db_bridge)
+
+
+class TestDbBridgeRegressions:
+    """Targeted regression tests for commit and circuit breaker recovery."""
+
+    @pytest.mark.asyncio
+    async def test_bridge_db_execute_commits_session(self) -> None:
+        """Successful DB execution commits the AsyncSession."""
+        mock_session = _setup_sqlalchemy_mock()
+        try:
+            with patch.object(db_mod, "_HAS_SQLALCHEMY", True):
+                db = ResilientDatabase(engine=MagicMock())
+                result = await db.execute("INSERT INTO t VALUES (1)")
+
+            assert isinstance(result, Ok)
+            mock_session.commit.assert_awaited_once()
+        finally:
+            _teardown_sqlalchemy_mock()
+
+    @pytest.mark.asyncio
+    async def test_bridge_db_circuit_breaker_recovers_open_to_closed(self) -> None:
+        """DB circuit breaker transitions OPEN -> HALF_OPEN -> CLOSED on success."""
+        from taipanstack.resilience.circuit_breaker import CircuitState
+
+        breaker = CircuitBreaker(
+            name="db-recover",
+            failure_threshold=1,
+            success_threshold=1,
+            timeout=0.0,
+        )
+        breaker._record_failure(ConnectionError("down"))
+        assert breaker.state is CircuitState.OPEN
+
+        _setup_sqlalchemy_mock()
+        try:
+            with patch.object(db_mod, "_HAS_SQLALCHEMY", True):
+                db = ResilientDatabase(engine=MagicMock(), circuit_breaker=breaker)
+                result = await db.execute("SELECT 1")
+
+            assert isinstance(result, Ok)
+            assert breaker.state is CircuitState.CLOSED
+        finally:
+            _teardown_sqlalchemy_mock()
+
+    @pytest.mark.asyncio
+    async def test_bridge_redis_circuit_breaker_recovers_open_to_closed(self) -> None:
+        """Redis circuit breaker transitions OPEN -> HALF_OPEN -> CLOSED on success."""
+        from taipanstack.resilience.circuit_breaker import CircuitState
+
+        breaker = CircuitBreaker(
+            name="redis-recover",
+            failure_threshold=1,
+            success_threshold=1,
+            timeout=0.0,
+        )
+        breaker._record_failure(ConnectionError("down"))
+        assert breaker.state is CircuitState.OPEN
+
+        mock_client = AsyncMock()
+        mock_client.get = AsyncMock(return_value=b"ok")
+
+        with patch.object(db_mod, "_HAS_REDIS", True):
+            r = ResilientRedis(client=mock_client, circuit_breaker=breaker)
+            result = await r.execute("GET", "key")
+
+        assert isinstance(result, Ok)
+        assert breaker.state is CircuitState.CLOSED
+
+    @pytest.mark.asyncio
+    async def test_bridge_db_execute_commit_false_skips_commit(self) -> None:
+        """Passing commit=False skips session.commit()."""
+        mock_session = _setup_sqlalchemy_mock()
+        try:
+            with patch.object(db_mod, "_HAS_SQLALCHEMY", True):
+                db = ResilientDatabase(engine=MagicMock())
+                result = await db.execute("SELECT 1", commit=False)
+
+            assert isinstance(result, Ok)
+            mock_session.commit.assert_not_awaited()
+        finally:
+            _teardown_sqlalchemy_mock()

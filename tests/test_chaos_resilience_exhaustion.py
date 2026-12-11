@@ -42,11 +42,8 @@ async def test_chaos_resilience_exhaustion_async_timeout_wait_for_generic_exhaus
         raise RuntimeError("mocked task exhaustion")
 
     with patch("asyncio.wait_for", new=mock_wait_for1):
-        res = await my_func()
-        assert isinstance(res, Err)
-        assert "Task exhaustion" in str(
-            res.unwrap_err()
-        ) or "mocked task exhaustion" in str(res.unwrap_err())
+        with pytest.raises(RuntimeError, match="mocked task exhaustion"):
+            await my_func()
 
 
 @pytest.mark.asyncio

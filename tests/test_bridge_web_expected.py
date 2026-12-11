@@ -313,3 +313,74 @@ async def test_bridge_web_headers_tuple_edge_case() -> None:
     headers = {k.decode(): v.decode() for k, v in start_msg.get("headers", [])}
     assert headers.get("x-original") == "value"
     assert headers.get("x-content-type-options") == "nosniff"
+
+
+class TestWebBridgeRegressions:
+    """Targeted regression tests for post-start errors and Retry-After headers."""
+
+    @pytest.mark.asyncio
+    async def test_bridge_web_exception_after_response_start_reraises(self) -> None:
+        """Exception after http.response.start re-raises without duplicate 500."""
+
+        async def mid_stream_crash_app(scope: Any, receive: Any, send: Any) -> None:
+            await send(
+                {
+                    "type": "http.response.start",
+                    "status": 200,
+                    "headers": [(b"content-type", b"text/plain")],
+                }
+            )
+            msg = "stream failed"
+            raise RuntimeError(msg)
+
+        mw = TaipanMiddleware(mid_stream_crash_app, security_headers=True)
+        capture = _ResponseCapture()
+
+        with pytest.raises(RuntimeError, match="stream failed"):
+            await mw({"type": "http"}, AsyncMock(), capture)
+
+        start_messages = [
+            m for m in capture.messages if m.get("type") == "http.response.start"
+        ]
+        assert len(start_messages) == 1
+        assert start_messages[0]["status"] == 200
+
+    @pytest.mark.asyncio
+    async def test_bridge_web_rate_limit_retry_after_header_and_body(self) -> None:
+        """429 includes computed Retry-After header matching JSON retry_after."""
+        limiter = RateLimiter(max_calls=1, time_window=60.0)
+        limiter.consume()
+        mw = TaipanMiddleware(
+            _make_dummy_app,
+            rate_limiter=limiter,
+            security_headers=False,
+        )
+        capture = _ResponseCapture()
+
+        await mw({"type": "http"}, AsyncMock(), capture)
+        assert capture.status == 429
+        assert capture.headers.get("retry-after") == "60"
+        body = json.loads(capture.body)
+        assert body == {"error": "Rate limit exceeded", "retry_after": 60}
+
+    @pytest.mark.asyncio
+    async def test_bridge_web_rate_limit_retry_after_fallback_for_mock_limiter(
+        self,
+    ) -> None:
+        """Mock rate limiter without numeric attrs falls back to retry_after=1."""
+        from unittest.mock import MagicMock
+
+        mock_limiter = MagicMock()
+        mock_limiter.consume.return_value = False
+        mw = TaipanMiddleware(
+            _make_dummy_app,
+            rate_limiter=mock_limiter,
+            security_headers=False,
+        )
+        capture = _ResponseCapture()
+
+        await mw({"type": "http"}, AsyncMock(), capture)
+        assert capture.status == 429
+        assert capture.headers.get("retry-after") == "1"
+        body = json.loads(capture.body)
+        assert body["retry_after"] == 1

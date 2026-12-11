@@ -17,6 +17,5 @@ async def test_chaos_resilience_thread_exhaustion_async_timeout():
         raise RuntimeError("can't start new task")
 
     with mock.patch("asyncio.wait_for", side_effect=side_effect):
-        result = await my_func()
-        assert isinstance(result, Err)
-        assert "Task exhaustion: can't start new task" in str(result.unwrap_err())
+        with pytest.raises(RuntimeError, match="can't start new task"):
+            await my_func()

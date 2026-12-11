@@ -210,3 +210,29 @@ class TestBulkhead:
             assert isinstance(result.err_value, TimeoutError)
 
         assert bulk._semaphore._value == 1
+
+    @pytest.mark.asyncio
+    async def test_bulkhead_max_queue_zero_allows_active_rejects_overflow(
+        self,
+    ) -> None:
+        """max_queue=0 allows max_concurrent active calls and rejects excess."""
+        bulk = Bulkhead("test", max_concurrent=1, max_queue=0, timeout=1.0)
+        started = asyncio.Event()
+        release = asyncio.Event()
+
+        async def blocking() -> str:
+            started.set()
+            await release.wait()
+            return "ok"
+
+        t1 = asyncio.create_task(bulk.execute(blocking))
+        await started.wait()
+
+        overflow = await bulk.execute(blocking)
+        assert isinstance(overflow, Err)
+        assert isinstance(overflow.err_value, BulkheadFullError)
+
+        release.set()
+        first_result = await t1
+        assert isinstance(first_result, Ok)
+        assert first_result.ok_value == "ok"
