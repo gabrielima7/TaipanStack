@@ -172,3 +172,14 @@ class TestSecureBaseModel:
         assert dumped["payload"]["password"] == REDACTED_VALUE
         assert "top_secret" not in str(dumped)
         assert dumped["payload"]["self"]["self"] == REDACTED_VALUE
+
+
+    def test_security_models_shared_non_cyclic_reference_preserved(self) -> None:
+        class Container(SecureBaseModel):
+            payload: object
+
+        shared = {"city": "Fortaleza", "password": "secret"}
+        model = Container(payload={"billing": shared, "shipping": shared})
+        dumped = model.model_dump()
+        assert dumped["payload"]["billing"] == {"city": "Fortaleza", "password": REDACTED_VALUE}
+        assert dumped["payload"]["shipping"] == {"city": "Fortaleza", "password": REDACTED_VALUE}

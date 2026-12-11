@@ -362,3 +362,41 @@ class TestDbBridgeRegressions:
             mock_session.commit.assert_not_awaited()
         finally:
             _teardown_sqlalchemy_mock()
+
+
+@pytest.mark.asyncio
+async def test_bridge_db_retry_aborts_when_circuit_breaker_opens() -> None:
+    """DB retry loop stops immediately once circuit breaker opens on attempt 1."""
+    from taipanstack.bridges.db_bridge import ResilientDatabase
+    from taipanstack.resilience.circuit_breaker import CircuitBreakerError
+
+    cb = CircuitBreaker(name="db-trip-mid-retry", failure_threshold=1, timeout=60.0)
+    calls = 0
+
+    mock_session = AsyncMock()
+
+    async def fail_exec(*args: object, **kwargs: object) -> object:
+        nonlocal calls
+        calls += 1
+        raise RuntimeError("db down")
+
+    mock_session.execute = fail_exec
+    mock_session.__aenter__ = AsyncMock(return_value=mock_session)
+    mock_session.__aexit__ = AsyncMock(return_value=False)
+
+    with (
+        patch("taipanstack.bridges.db_bridge._HAS_SQLALCHEMY", True),
+        patch("taipanstack.bridges.db_bridge.AsyncSession", return_value=mock_session, create=True),
+    ):
+        db = ResilientDatabase(
+            MagicMock(),
+            circuit_breaker=cb,
+            retry_config=RetryConfig(
+                max_attempts=3, initial_delay=0.0, max_delay=0.0, jitter=False
+            ),
+        )
+        result = await db.execute(MagicMock())
+
+    assert isinstance(result, Err)
+    assert isinstance(result.err_value, CircuitBreakerError)
+    assert calls == 1

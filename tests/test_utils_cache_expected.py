@@ -281,3 +281,17 @@ async def test_utils_cache_async_ttl_starts_after_call() -> None:
     await asyncio.sleep(0.06)
     assert await slow_async(1) == Ok(1)
     assert call_count == 1
+
+
+def test_utils_cache_update_existing_key_does_not_evict_other_key() -> None:
+    """Overwriting an already-cached key at max_size must not evict an unrelated entry."""
+    from taipanstack.utils.cache import _update_cache
+
+    cache: dict[tuple[object, ...], tuple[float, object]] = {
+        ("k1",): (100.0, 1),
+        ("k2",): (100.0, 2),
+    }
+    _update_cache(("k2",), Ok(20), cache, max_size=2, now=10.0, ttl=60.0)
+    assert len(cache) == 2
+    assert ("k1",) in cache
+    assert cache[("k2",)][1] == 20
