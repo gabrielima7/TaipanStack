@@ -16,6 +16,10 @@ from collections.abc import Callable
 from types import FrameType
 from typing import ParamSpec, TypeVar
 
+from taipanstack.resilience.resilience import (
+    _DaemonThreadTimeoutError,
+    run_with_daemon_thread_timeout,
+)
 from taipanstack.security.guards import SecurityError
 
 P = ParamSpec("P")
@@ -328,45 +332,17 @@ def _timeout_with_signal(
         signal.signal(signal.SIGALRM, old_handler)
 
 
-def _check_thread_timeout(
-    thread: threading.Thread, seconds: float, func_name: str
-) -> None:
-    """Raise OperationTimeoutError if the thread is still running."""
-    if thread.is_alive():
-        raise OperationTimeoutError(seconds, func_name)
-
-
-def _check_thread_exception(exception: list[BaseException]) -> None:
-    """Raise the first exception if the thread encountered any."""
-    if exception:
-        raise exception[0]
-
-
 def _timeout_with_thread(
     func: Callable[..., R],
     seconds: float,
     args: tuple[object, ...],
     kwargs: dict[str, object],
 ) -> R:
-    """Implement timeout using a separate thread."""
-    result: list[R] = []
-    exception: list[BaseException] = []
-
-    def target() -> None:
-        try:
-            result.append(func(*args, **kwargs))
-        except BaseException as e:
-            exception.append(e)
-
-    thread = threading.Thread(target=target)
-    thread.daemon = True
-    thread.start()
-    thread.join(timeout=seconds)
-
-    _check_thread_timeout(thread, seconds, func.__name__)  # type: ignore[misc]
-    _check_thread_exception(exception)
-
-    return result[0]
+    """Implement timeout using a bounded daemon thread."""
+    try:
+        return run_with_daemon_thread_timeout(func, seconds, *args, **kwargs)
+    except _DaemonThreadTimeoutError:
+        raise OperationTimeoutError(seconds, func.__name__) from None  # type: ignore[misc]
 
 
 def _build_deprecation_message(

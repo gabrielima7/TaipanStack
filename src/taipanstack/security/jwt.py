@@ -14,7 +14,6 @@ if TYPE_CHECKING:
     import jwt
 
 import jwt
-from jwt.exceptions import PyJWTError
 
 from taipanstack.core.result import safe_from
 
@@ -61,15 +60,7 @@ def _validate_encode_algorithm(algorithm: object) -> None:
         raise ValueError('Algorithm "none" is explicitly disallowed.')
 
 
-@safe_from(
-    PyJWTError,
-    ValueError,
-    TypeError,
-    NotImplementedError,
-    KeyError,
-    AttributeError,
-    Exception,
-)
+@safe_from(Exception)
 def encode_jwt(
     payload: JWTPayload,
     secret_key: str,
@@ -131,7 +122,7 @@ def _validate_jwt_audience_item(aud: object) -> None:
 
 
 def _validate_jwt_audience_collection(
-    audience: list[str] | tuple[str, ...] | set[str],
+    audience: list[str] | tuple[str, ...] | set[str] | frozenset[str],
 ) -> None:
     if len(audience) > MAX_JWT_AUDIENCES:
         raise ValueError("Too many audience items provided")
@@ -151,22 +142,14 @@ def _validate_jwt_audience(audience: str | Iterable[str]) -> None:
         _validate_single_audience(audience)
         return
 
-    if isinstance(audience, (list, tuple, set)):
+    if isinstance(audience, (list, tuple, set, frozenset)):
         _validate_jwt_audience_collection(audience)
         return
 
     raise TypeError("Audience must be a string or iterable of strings")
 
 
-@safe_from(
-    PyJWTError,
-    ValueError,
-    TypeError,
-    AttributeError,
-    NotImplementedError,
-    KeyError,
-    Exception,
-)
+@safe_from(Exception)
 def decode_jwt(
     token: str,
     secret_key: str,

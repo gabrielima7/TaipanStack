@@ -1,9 +1,8 @@
 """Secure base models."""
 
 import json
-import re
 from collections.abc import Callable, Iterator
-from typing import TYPE_CHECKING, Literal, TypeAlias, TypeVar, cast
+from typing import TYPE_CHECKING, Literal, TypeAlias, cast
 
 from pydantic import BaseModel, ConfigDict
 
@@ -12,97 +11,15 @@ if TYPE_CHECKING:
 else:
     IncEx: TypeAlias = set[int] | set[str] | dict[int, object] | dict[str, object]
 
-from taipanstack.utils.logging import REDACTED_VALUE, SENSITIVE_KEY_PATTERNS
+from taipanstack.utils import logging as _logging
+from taipanstack.utils.logging import REDACTED_VALUE, _is_sensitive, _redact
 
 __all__ = ["SecureBaseModel"]
-
-_SENSITIVE_KEY_REGEX = (
-    re.compile("|".join(map(re.escape, SENSITIVE_KEY_PATTERNS)), re.IGNORECASE)
-    if SENSITIVE_KEY_PATTERNS
-    else None
-)
-
-_MAX_RECURSION_DEPTH = 100
 
 
 def _is_sensitive_key(key: object) -> bool:
     """Check if a given key is considered sensitive."""
-    return (
-        isinstance(key, str)
-        and _SENSITIVE_KEY_REGEX is not None
-        and bool(_SENSITIVE_KEY_REGEX.search(key))
-    )
-
-
-VT = TypeVar("VT")
-
-
-def _mask_dict(data: dict[str, VT], depth: int) -> dict[str, object]:
-    """Mask sensitive keys in a dictionary."""
-    masked: dict[str, object] = {}
-    for k, v in data.items():
-        if _is_sensitive_key(k):
-            masked[k] = REDACTED_VALUE
-        else:
-            masked[k] = _mask_data(v, depth)
-    return masked
-
-
-def _mask_list(data: list[VT], depth: int) -> list[object]:
-    """Mask sensitive keys in a list."""
-    return [_mask_data(item, depth) for item in data]
-
-
-def _mask_tuple(data: tuple[VT, ...], depth: int) -> tuple[object, ...]:
-    """Mask sensitive keys in a tuple."""
-    return tuple(_mask_data(item, depth) for item in data)
-
-
-def _mask_set(data: set[VT], depth: int) -> set[object] | list[object]:
-    """Mask sensitive keys in a set."""
-    masked_items: list[object] = []
-    has_unhashable = False
-    for item in data:
-        masked = _mask_data(item, depth)
-        try:
-            hash(masked)
-        except TypeError:
-            has_unhashable = True
-        masked_items.append(masked)
-
-    if has_unhashable:
-        return masked_items
-    return set(masked_items)
-
-
-def _mask_sequence(data: object, depth: int) -> object:
-    """Dispatch masking based on sequence type."""
-    if isinstance(data, list):
-        return _mask_list(cast(list[object], data), depth)
-    if isinstance(data, tuple):
-        return _mask_tuple(cast(tuple[object, ...], data), depth)
-    if isinstance(data, set):
-        return _mask_set(cast(set[object], data), depth)
-    return data
-
-
-def _mask_collection(data: object, depth: int) -> object:
-    """Dispatch masking based on collection type."""
-    if isinstance(data, dict):
-        return _mask_dict(cast(dict[str, object], data), depth)
-    return _mask_sequence(data, depth)
-
-
-def _mask_data(data: object, _depth: int = 0) -> object:
-    """Recursively mask sensitive keys in data."""
-    if _SENSITIVE_KEY_REGEX is None:
-        return data
-
-    # Prevent ReDoS or stack overflow on deeply nested payloads
-    if _depth > _MAX_RECURSION_DEPTH:
-        return "<MAX_DEPTH_REACHED>"
-
-    return _mask_collection(data, _depth + 1)
+    return _is_sensitive(key, _logging._SENSITIVE_KEY_REGEX)
 
 
 class SecureBaseModel(BaseModel):
@@ -162,7 +79,7 @@ class SecureBaseModel(BaseModel):
             serialize_as_any=serialize_as_any,
             polymorphic_serialization=polymorphic_serialization,
         )  # type: ignore[misc]
-        return cast(dict[str, object], _mask_data(data))  # type: ignore[misc]
+        return cast(dict[str, object], _redact(data))  # type: ignore[misc]
 
     def model_dump_json(  # noqa: PLR0913
         self,
@@ -208,7 +125,7 @@ class SecureBaseModel(BaseModel):
             serialize_as_any=serialize_as_any,
             polymorphic_serialization=polymorphic_serialization,
         )  # type: ignore[misc]
-        masked_dict = _mask_data(dumped_dict)  # type: ignore[misc]
+        masked_dict = _redact(dumped_dict)  # type: ignore[misc]
         # We need to respect Pydantic's indent/separators if possible,
         # but json.dumps is the safest standard way.
         if indent is not None:
