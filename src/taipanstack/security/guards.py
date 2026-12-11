@@ -305,15 +305,11 @@ def _check_allowed_commands(
         return
 
     base_command = cmd_list[0]
-    command_name = Path(base_command).name
-    cmd_not_allowed = (
-        command_name not in allowed_commands and base_command not in allowed_commands
-    )
-    if cmd_not_allowed:
+    if base_command not in allowed_commands:
         raise SecurityError(
-            f"Command not in allowed list: {command_name}",
+            f"Command not in allowed list: {base_command}",
             guard_name="command_injection",
-            value=command_name,
+            value=base_command,
         )
 
 
@@ -473,30 +469,27 @@ def _check_env_denied(
         )
 
 
-def _is_env_allowed(name_upper: str, allowed_names: Sequence[str] | None) -> bool:
-    if allowed_names is None:
-        return False
-    allowed = {n.upper() for n in allowed_names}
-    return name_upper in allowed
-
-
 def _check_env_sensitive(
     name_upper: str,
     name: str,
     allowed_names: Sequence[str] | None,
 ) -> None:
-    """Check if the environment variable matches sensitive patterns."""
-    if not _SENSITIVE_ENV_VAR_PATTERN.search(name_upper):
+    """Check allowlist and sensitive variable name patterns."""
+    if allowed_names is not None:
+        if name_upper not in {n.upper() for n in allowed_names}:
+            raise SecurityError(
+                f"Access to variable '{name}' is denied (not in allowed list)",
+                guard_name="env_variable",
+                value=name,
+            )
         return
 
-    if _is_env_allowed(name_upper, allowed_names):
-        return
-
-    raise SecurityError(
-        f"Access to potentially sensitive variable '{name}' is denied",
-        guard_name="env_variable",
-        value=name,
-    )
+    if _SENSITIVE_ENV_VAR_PATTERN.search(name_upper):
+        raise SecurityError(
+            f"Access to potentially sensitive variable '{name}' is denied",
+            guard_name="env_variable",
+            value=name,
+        )
 
 
 def _check_env_var_type(name: object) -> str:
@@ -742,7 +735,7 @@ def _is_ip_safe(raw_ip: str) -> bool:
     try:
         addr = ipaddress.ip_address(raw_ip)
     except ValueError:
-        return True
+        return False
 
     return _is_ip_address_safe(addr)
 

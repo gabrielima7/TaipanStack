@@ -169,6 +169,14 @@ class TestGuardCommandInjection:
             )
         assert "not in allowed list" in str(exc_info.value)
 
+    def test_security_guards_command_path_spoofing_blocked(self) -> None:
+        """Test path-qualified binaries cannot spoof bare allowed_commands."""
+        with pytest.raises(SecurityError, match="not in allowed list"):
+            guard_command_injection(
+                ["/opt/evil/python", "-V"],
+                allowed_commands=["python"],
+            )
+
 
 class TestGuardFileExtension:
     """Tests for guard_file_extension function."""
@@ -289,7 +297,7 @@ class TestGuardEnvVariable:
         from taipanstack.security.guards import guard_env_variable
 
         monkeypatch.setenv("API_TOKEN", "secret_token")
-        with pytest.raises(SecurityError, match="potentially sensitive"):
+        with pytest.raises(SecurityError, match="not in allowed list"):
             guard_env_variable("API_TOKEN", allowed_names=["SAFE_VAR"])
 
     def test_security_guards_allowed_names_override(
@@ -301,6 +309,18 @@ class TestGuardEnvVariable:
         monkeypatch.setenv("MY_TOKEN", "allowed_token")
         result = guard_env_variable("MY_TOKEN", allowed_names=["MY_TOKEN"])
         assert result == "allowed_token"
+
+    def test_security_guards_allowed_names_blocks_unlisted_non_sensitive(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Test allowed_names enforces a strict allowlist for all vars."""
+        from taipanstack.security.guards import guard_env_variable
+
+        monkeypatch.setenv("SAFE_VAR", "value")
+        with pytest.raises(SecurityError, match="not in allowed list"):
+            guard_env_variable("SAFE_VAR", allowed_names=["OTHER_VAR"])
+        with pytest.raises(SecurityError, match="not in allowed list"):
+            guard_env_variable("SAFE_VAR", allowed_names=[])
 
 
 def test_security_guards_guard_ssrf_ok_and_other_branches() -> None:
@@ -644,7 +664,7 @@ def test_security_guards_env_variable_allowed_names_empty_list():
 
     from taipanstack.security.guards import SecurityError, guard_env_variable
 
-    with pytest.raises(SecurityError, match="potentially sensitive"):
+    with pytest.raises(SecurityError, match="not in allowed list"):
         guard_env_variable("MY_TOKEN", allowed_names=[])
 
 
@@ -677,8 +697,8 @@ def test_security_guards_file_extension_cleaning_empty_clean_name():
 def test_security_guards_ssrf_ip_is_safe_value_error():
     from taipanstack.security.guards import _is_ip_safe
 
-    # Check what happens when ip_address gets invalid IP
-    assert _is_ip_safe("invalid_ip") is True
+    # Unparseable IP addresses must fail closed
+    assert _is_ip_safe("invalid_ip") is False
 
 
 def test_security_guards_ssrf_url_invalid_characters() -> None:
