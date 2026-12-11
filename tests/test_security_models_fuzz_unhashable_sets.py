@@ -1,7 +1,7 @@
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from taipanstack.security.models import _mask_data
+from taipanstack.security.models import _redact
 
 
 class UnhashableDict(dict):
@@ -16,12 +16,12 @@ class UnhashableDict(dict):
 @settings(max_examples=50)
 def test_fuzz_mask_data_unhashable_sets(d):
     data = {UnhashableDict(d)}
-    result = _mask_data(data)
+    result = _redact(data)
     assert isinstance(result, list)
 
 
 def test_fuzz_mask_data_unhashable_sets_multiple():
     data = {UnhashableDict({"a": "b"}), UnhashableDict({"c": "d"})}
-    result = _mask_data(data)
+    result = _redact(data)
     assert isinstance(result, list)
     assert len(result) == 2

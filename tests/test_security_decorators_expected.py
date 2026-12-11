@@ -369,3 +369,21 @@ class TestWindowsSignalCoverage:
                     return "ok"
 
                 assert dummy() == "ok"
+
+
+def test_security_decorators_timeout_thread_uses_bounded_daemon_thread() -> None:
+    import threading
+    from taipanstack.security import decorators as dec_mod
+
+    thread_info: list[tuple[str, bool]] = []
+
+    @dec_mod.timeout(1.0, use_signal=False)
+    def record_thread() -> str:
+        cur = threading.current_thread()
+        thread_info.append((cur.name, cur.daemon))
+        return "ok"
+
+    assert record_thread() == "ok"
+    assert not hasattr(dec_mod, "_get_timeout_executor")
+    assert thread_info[-1][0].startswith("taipan-timeout")
+    assert thread_info[-1][1] is True

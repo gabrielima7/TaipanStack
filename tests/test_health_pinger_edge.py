@@ -37,3 +37,15 @@ def test_health_pinger_edge_health_pinger_force_open_triggers_callback():
     _force_open_breaker(b, "test_target")
     assert b.state == CircuitState.OPEN
     assert called == [(CircuitState.CLOSED, CircuitState.OPEN)]
+
+
+def test_health_pinger_edge_force_state_to_open_sets_last_failure_time():
+    from taipanstack.resilience.watchdogs.health_pinger import _force_state_to_open
+
+    b = CircuitBreaker(timeout=60.0)
+    assert b._state.last_failure_time == 0.0
+
+    assert _force_state_to_open(b) is True
+    assert b.state == CircuitState.OPEN
+    assert b._state.last_failure_time > 0.0
+    assert b._should_attempt() is False

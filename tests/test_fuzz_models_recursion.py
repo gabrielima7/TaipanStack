@@ -4,7 +4,7 @@ import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
-from taipanstack.security.models import _mask_data
+from taipanstack.security.models import _redact
 
 
 def recursive_json(depth=0):
@@ -25,7 +25,7 @@ def recursive_json(depth=0):
 @settings(max_examples=50, suppress_health_check=[HealthCheck.too_slow])
 def test_fuzz_models_recursion_fuzz_mask_data_recursion(data):
     try:
-        _mask_data(data)
+        _redact(data)
     except RecursionError:
         pytest.fail("RecursionError raised!")
 
@@ -38,7 +38,7 @@ def test_fuzz_models_recursion_deep_recursion_dict():
         current = current["nested"]
     current["password"] = "secret"
     try:
-        masked = _mask_data(data)
+        masked = _redact(data)
 
         # Verify it was masked or truncated
         dump = json.dumps(masked)
@@ -56,7 +56,7 @@ def test_fuzz_models_recursion_deep_recursion_list():
         current = new_list
     current.append({"password": "secret"})
     try:
-        masked = _mask_data(data)
+        masked = _redact(data)
 
         # Verify it was masked or truncated
         dump = json.dumps(masked)
