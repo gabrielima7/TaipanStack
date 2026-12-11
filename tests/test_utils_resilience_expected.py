@@ -145,6 +145,7 @@ async def test_timeout_async_propagates_normal_app_exception() -> None:
 def test_timeout_sync_uses_bounded_daemon_thread() -> None:
     import threading
     from unittest import mock
+
     from taipanstack.resilience import resilience as res_mod
 
     thread_info: list[tuple[str, bool]] = []

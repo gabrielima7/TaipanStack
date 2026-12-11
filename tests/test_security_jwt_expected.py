@@ -236,7 +236,10 @@ def test_security_jwt_decode_frozenset_audience() -> None:
     assert ok_res.unwrap()["aud"] == "my_app"
 
     bad_res = decode_jwt(
-        token, secret, algorithms=["HS256"], audience=frozenset({123})  # type: ignore[arg-type]
+        token,
+        secret,
+        algorithms=["HS256"],
+        audience=frozenset({123}),  # type: ignore[arg-type]
     )
     assert bad_res.is_err()
     assert isinstance(bad_res.err_value, TypeError)

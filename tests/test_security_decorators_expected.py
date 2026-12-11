@@ -373,6 +373,7 @@ class TestWindowsSignalCoverage:
 
 def test_security_decorators_timeout_thread_uses_bounded_daemon_thread() -> None:
     import threading
+
     from taipanstack.security import decorators as dec_mod
 
     thread_info: list[tuple[str, bool]] = []

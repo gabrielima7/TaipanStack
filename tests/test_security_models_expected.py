@@ -159,7 +159,6 @@ class TestSecureBaseModel:
         masked_set = _redact(data_set)
         assert isinstance(masked_set, set)
 
-
     def test_security_models_circular_reference_protection(self) -> None:
         class Container(SecureBaseModel):
             payload: object
@@ -173,7 +172,6 @@ class TestSecureBaseModel:
         assert "top_secret" not in str(dumped)
         assert dumped["payload"]["self"]["self"] == REDACTED_VALUE
 
-
     def test_security_models_shared_non_cyclic_reference_preserved(self) -> None:
         class Container(SecureBaseModel):
             payload: object
@@ -181,5 +179,11 @@ class TestSecureBaseModel:
         shared = {"city": "Fortaleza", "password": "secret"}
         model = Container(payload={"billing": shared, "shipping": shared})
         dumped = model.model_dump()
-        assert dumped["payload"]["billing"] == {"city": "Fortaleza", "password": REDACTED_VALUE}
-        assert dumped["payload"]["shipping"] == {"city": "Fortaleza", "password": REDACTED_VALUE}
+        assert dumped["payload"]["billing"] == {
+            "city": "Fortaleza",
+            "password": REDACTED_VALUE,
+        }
+        assert dumped["payload"]["shipping"] == {
+            "city": "Fortaleza",
+            "password": REDACTED_VALUE,
+        }

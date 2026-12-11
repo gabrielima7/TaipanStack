@@ -906,9 +906,7 @@ class TestHttpBridgeRegressions:
         """Relative URL with public base_url resolves before SSRF check."""
         from taipanstack.bridges.http_bridge import SafeHttpClient
 
-        transport = httpx.MockTransport(
-            lambda request: httpx.Response(200, text="ok")
-        )
+        transport = httpx.MockTransport(lambda _request: httpx.Response(200, text="ok"))
         with patch(
             "taipanstack.bridges.http_bridge.guard_ssrf",
             return_value=Ok("https://api.example.com/v1/items"),
@@ -931,7 +929,7 @@ class TestHttpBridgeRegressions:
         from taipanstack.bridges.http_bridge import SafeHttpClient
 
         transport = httpx.MockTransport(
-            lambda request: httpx.Response(200, text="should-not-run")
+            lambda _request: httpx.Response(200, text="should-not-run")
         )
         async with SafeHttpClient(
             base_url="http://127.0.0.1:8080",
@@ -1025,14 +1023,15 @@ class TestHttpBridgeRegressions:
         assert cb.state is CircuitState.OPEN
         assert cb.failure_count >= 1
 
-
     @pytest.mark.asyncio
     async def test_http_retry_aborts_when_circuit_breaker_opens(self) -> None:
         """Retry loop stops immediately once circuit breaker opens on attempt 1."""
         from taipanstack.bridges.http_bridge import safe_request
         from taipanstack.resilience.circuit_breaker import CircuitBreakerError
 
-        cb = CircuitBreaker(name="http-trip-mid-retry", failure_threshold=1, timeout=60.0)
+        cb = CircuitBreaker(
+            name="http-trip-mid-retry", failure_threshold=1, timeout=60.0
+        )
         calls = 0
 
         async def fail_request(*args: object, **kwargs: object) -> MagicMock:

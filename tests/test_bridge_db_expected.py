@@ -386,7 +386,11 @@ async def test_bridge_db_retry_aborts_when_circuit_breaker_opens() -> None:
 
     with (
         patch("taipanstack.bridges.db_bridge._HAS_SQLALCHEMY", True),
-        patch("taipanstack.bridges.db_bridge.AsyncSession", return_value=mock_session, create=True),
+        patch(
+            "taipanstack.bridges.db_bridge.AsyncSession",
+            return_value=mock_session,
+            create=True,
+        ),
     ):
         db = ResilientDatabase(
             MagicMock(),

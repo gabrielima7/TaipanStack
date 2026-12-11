@@ -714,12 +714,10 @@ def test_security_guards_ssrf_url_invalid_characters_branch() -> None:
 def test_security_guards_command_path_bypass_blocked() -> None:
     """Path-qualified commands must match allowed_commands verbatim, not by basename."""
     with pytest.raises(SecurityError, match="not in allowed list"):
-        guard_command_injection(["/tmp/evil/python", "-V"], allowed_commands=["python"])
+        guard_command_injection(["/opt/evil/python", "-V"], allowed_commands=["python"])
 
     with pytest.raises(SecurityError, match="not in allowed list"):
-        guard_command_injection(
-            [r"C:\evil\python", "-V"], allowed_commands=["python"]
-        )
+        guard_command_injection([r"C:\evil\python", "-V"], allowed_commands=["python"])
 
     assert guard_command_injection(
         ["/usr/bin/python", "-V"], allowed_commands=["/usr/bin/python"]

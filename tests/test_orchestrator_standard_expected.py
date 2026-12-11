@@ -382,9 +382,7 @@ async def test_orchestrator_standard_orchestrator_execute_timeout_result_err_ret
 
 
 @pytest.mark.asyncio
-async def test_orchestrator_replace_adaptive_breaker_with_standard_breaker() -> (
-    None
-):
+async def test_orchestrator_replace_adaptive_breaker_with_standard_breaker() -> None:
     """Replacing an adaptive breaker with a standard breaker clears the adaptive one."""
     ab = AdaptiveCircuitBreaker("adapt", min_throughput=1, target_error_rate=0.0)
     ab.record_failure(RuntimeError("trip"))

@@ -2,7 +2,7 @@ from unittest import mock
 
 import pytest
 
-from taipanstack.core.result import Err, Ok
+from taipanstack.core.result import Ok
 from taipanstack.resilience.resilience import timeout
 
 

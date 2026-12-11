@@ -405,7 +405,9 @@ async def test_watchdog_resource_run_offloads_to_thread() -> None:
 
     def fake_check() -> Ok[ResourceSnapshot]:
         worker_thread_ids.append(threading.get_ident())
-        return Ok(ResourceSnapshot(cpu_percent=10.0, memory_percent=20.0, timestamp=1.0))
+        return Ok(
+            ResourceSnapshot(cpu_percent=10.0, memory_percent=20.0, timestamp=1.0)
+        )
 
     watcher = ResourceWatcher(interval=0.1)
     with patch(
