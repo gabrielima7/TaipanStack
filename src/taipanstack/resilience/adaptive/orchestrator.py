@@ -18,7 +18,7 @@ from typing import Generic, ParamSpec, TypeVar, cast
 from taipanstack.core.result import Err, Ok, Result
 from taipanstack.resilience.adaptive.adaptive_breaker import AdaptiveCircuitBreaker
 from taipanstack.resilience.adaptive.adaptive_retry import AdaptiveRetry
-from taipanstack.resilience.adaptive.bulkhead import Bulkhead, BulkheadFullError
+from taipanstack.resilience.adaptive.bulkhead import Bulkhead
 from taipanstack.resilience.circuit_breaker import (
     CircuitBreaker,
     CircuitBreakerError,
@@ -174,41 +174,6 @@ class ResilienceOrchestrator(Generic[T]):
         self._fallback_value = value
         return self
 
-    async def _acquire_bulkhead(self, bh: Bulkhead) -> Result[None, Exception]:
-        """Attempt to acquire a bulkhead permit, handling timeouts and errors."""
-        return await bh._acquire_permit()
-
-    async def _attempt_bulkhead_acquire(
-        self,
-        bh: Bulkhead,
-    ) -> Result[None, Exception]:
-        """Attempt to queue and acquire a bulkhead permit."""
-        bh._queued += 1
-        try:
-            acquire_result = await self._acquire_bulkhead(bh)
-            if isinstance(acquire_result, Err):
-                return Err(acquire_result.unwrap_err())
-            return Ok(None)
-        finally:
-            bh._queued -= 1
-
-    async def _execute_bulkhead_inner(
-        self,
-        bh: Bulkhead,
-        fn: Callable[P, Awaitable[T]],
-        *args: P.args,
-        **kwargs: P.kwargs,
-    ) -> Result[T, Exception]:
-        """Execute the inner function while holding the bulkhead permit."""
-        bh._active += 1
-        try:
-            return await self._execute_inner(fn, *args, **kwargs)
-        except Exception as exc:
-            return self._apply_fallback(Err(exc))
-        finally:
-            bh._active -= 1
-            bh._semaphore.release()
-
     async def _execute_with_bulkhead(
         self,
         bh: Bulkhead,
@@ -217,17 +182,14 @@ class ResilienceOrchestrator(Generic[T]):
         **kwargs: P.kwargs,
     ) -> Result[T, Exception]:
         """Execute through the bulkhead layer."""
-        if bh.active + bh.queued >= bh._max_concurrent + bh._max_queue:
-            result: Result[T, Exception] = Err(
-                BulkheadFullError(bh.name, bh._max_concurrent, bh._max_queue),
-            )
-            return self._apply_fallback(result)
 
-        acquire_result = await self._attempt_bulkhead_acquire(bh)
-        if isinstance(acquire_result, Err):
-            return self._apply_fallback(cast(Result[T, Exception], acquire_result))
+        async def _run() -> Result[T, Exception]:
+            return await self._execute_inner(fn, *args, **kwargs)
 
-        return await self._execute_bulkhead_inner(bh, fn, *args, **kwargs)
+        outer = await bh.execute(_run)
+        if isinstance(outer, Err):
+            return self._apply_fallback(outer)
+        return outer.ok_value
 
     async def execute(
         self,
@@ -248,7 +210,7 @@ class ResilienceOrchestrator(Generic[T]):
             ``Ok(result)`` on success, ``Err`` on failure.
 
         """
-        # Layer 1: Bulkhead — use semaphore directly to avoid double-wrapping
+        # Layer 1: Bulkhead
         if self._bulkhead is not None:
             return await self._execute_with_bulkhead(
                 self._bulkhead,

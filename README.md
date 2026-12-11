@@ -186,7 +186,7 @@ TaipanStack/
 
 ### Migration Notice
 
-The `taipanstack.utils` resilience modules (`circuit_breaker`, `retry`, `resilience`) are deprecated backward-compatibility shims. New code should import resilience modules directly from `taipanstack.resilience`.
+The legacy `taipanstack.utils` resilience shims (`circuit_breaker`, `retry`, `resilience`) were removed in v0.8.0. Import resilience modules directly from `taipanstack.resilience`.
 
 ---
 

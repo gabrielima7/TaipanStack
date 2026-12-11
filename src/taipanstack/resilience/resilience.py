@@ -222,6 +222,7 @@ class _DaemonThreadTimeoutError(TimeoutError):
 def run_with_daemon_thread_timeout(
     fn: Callable[..., T],
     seconds: float,
+    /,
     *args: object,
     **kwargs: object,
 ) -> T:
