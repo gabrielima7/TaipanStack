@@ -233,7 +233,7 @@ class TaipanMiddleware:
             and math.isfinite(time_window)
             and math.isfinite(capacity)
         ):
-            retry_after = max(1, int(math.ceil(time_window / capacity)))
+            retry_after = max(1, math.ceil(time_window / capacity))
         else:
             retry_after = 1
         extra_headers: list[tuple[bytes, bytes]] = [

@@ -25,6 +25,7 @@ from taipanstack.core.result import Err, Ok, Result
 from taipanstack.resilience.circuit_breaker import (
     CircuitBreaker,
     CircuitBreakerError,
+    CircuitState,
 )
 from taipanstack.resilience.retry import RetryConfig, calculate_delay
 from taipanstack.security.guards import SecurityError, guard_ssrf
@@ -301,6 +302,17 @@ async def _execute_with_retries(
     last_error: Exception = RuntimeError("Request failed")
 
     for attempt in range(1, max_attempts + 1):
+        if (
+            attempt > 1
+            and circuit_breaker is not None
+            and circuit_breaker.state is CircuitState.OPEN
+        ):
+            return Err(
+                CircuitBreakerError(
+                    f"Circuit '{circuit_breaker.name}' is open",
+                    state=circuit_breaker.state,
+                )
+            )
         outcome = await _execute_single_attempt(
             request_func,
             retry_config,

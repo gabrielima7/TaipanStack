@@ -311,7 +311,8 @@ def _check_allowed_commands(
     else:
         command_name = Path(base_command).name
         cmd_not_allowed = (
-            command_name not in allowed_commands and base_command not in allowed_commands
+            command_name not in allowed_commands
+            and base_command not in allowed_commands
         )
         display_name = command_name
     if cmd_not_allowed:

@@ -21,6 +21,7 @@ from taipanstack.core.result import Err, Ok, Result
 from taipanstack.resilience.circuit_breaker import (
     CircuitBreaker,
     CircuitBreakerError,
+    CircuitState,
 )
 from taipanstack.resilience.retry import RetryConfig, calculate_delay
 
@@ -191,6 +192,17 @@ class ResilientDatabase:
         last_error: Exception = RuntimeError("Database execute failed")
 
         for attempt in range(1, max_attempts + 1):
+            if (
+                attempt > 1
+                and self._circuit_breaker is not None
+                and self._circuit_breaker.state is CircuitState.OPEN
+            ):
+                return Err(
+                    CircuitBreakerError(
+                        f"Circuit breaker '{self._circuit_breaker.name}' is OPEN",
+                        state=self._circuit_breaker.state,
+                    )
+                )
             outcome = await self._process_attempt(  # type: ignore[misc]
                 statement,  # type: ignore[misc]
                 attempt,

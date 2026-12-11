@@ -51,7 +51,9 @@ def _update_cache(
     ttl: float,
 ) -> None:
     if isinstance(result, Ok):
-        if len(cache) >= max_size:
+        if cache_key in cache:
+            del cache[cache_key]
+        elif len(cache) >= max_size:
             # Evict least recently used (first item)
             lru_key = next(iter(cache))
             del cache[lru_key]
