@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 from collections.abc import Awaitable, Callable, MutableMapping
 from dataclasses import dataclass
 from typing import Literal, TypeAlias, TypeVar
@@ -223,14 +224,28 @@ class TaipanMiddleware:
             return False
 
         logger.warning("Rate limit exceeded for request")
-        security_hdrs = (
-            self._headers_config.to_headers() if self._security_headers else None
-        )
+        time_window = getattr(self._rate_limiter, "time_window", None)
+        capacity = getattr(self._rate_limiter, "capacity", None)
+        if (
+            isinstance(time_window, (int, float))
+            and isinstance(capacity, (int, float))
+            and capacity > 0
+            and math.isfinite(time_window)
+            and math.isfinite(capacity)
+        ):
+            retry_after = max(1, int(math.ceil(time_window / capacity)))
+        else:
+            retry_after = 1
+        extra_headers: list[tuple[bytes, bytes]] = [
+            (b"retry-after", str(retry_after).encode()),
+        ]
+        if self._security_headers:
+            extra_headers.extend(self._headers_config.to_headers())
         await _send_json_response(
             send,
             status=429,
-            body={"error": "Rate limit exceeded", "retry_after": 1},
-            extra_headers=security_hdrs,
+            body={"error": "Rate limit exceeded", "retry_after": retry_after},
+            extra_headers=extra_headers,
         )
         return True
 
@@ -260,11 +275,21 @@ class TaipanMiddleware:
         # Wrap send to inject security headers
         send = self._wrap_send_with_security_headers(send)
 
+        response_started = False
+
+        async def tracked_send(message: MutableMapping[str, object]) -> None:
+            nonlocal response_started
+            if message.get("type") == "http.response.start":
+                response_started = True
+            await send(message)
+
         # Call the actual application
         try:
-            await self._app(scope, receive, send)
+            await self._app(scope, receive, tracked_send)
         except Exception as exc:
             logger.exception("Unhandled exception in ASGI app", exc_info=exc)
+            if response_started:
+                raise
             await _send_json_response(
                 send,
                 status=500,

@@ -243,6 +243,13 @@ async def _execute_single_attempt(
             delay = calculate_delay(attempt, cast(RetryConfig, retry_config))
             await asyncio.sleep(min(delay, 3600.0))
             return True
+        if response.status_code in retryable_status_codes:
+            if circuit_breaker is not None:
+                circuit_breaker._record_failure(
+                    RuntimeError(f"HTTP {response.status_code}")
+                )
+        elif circuit_breaker is not None:
+            circuit_breaker._record_success()
         return Ok(response)
     except Exception as exc:
         should_retry = await _handle_http_exception(
@@ -494,8 +501,19 @@ class SafeHttpClient:
         if self._client is None:
             return Err(RuntimeError("Client not initialised. Use 'async with'."))
 
+        base_url = getattr(self._client, "base_url", None)
+        if (
+            base_url is not None
+            and isinstance(getattr(base_url, "scheme", None), str)
+            and str(base_url)
+            and callable(getattr(base_url, "join", None))
+        ):
+            target_url = str(base_url.join(url))
+        else:
+            target_url = url
+
         precondition_err = _check_preconditions(
-            url, self._ssrf_protection, self._circuit_breaker
+            target_url, self._ssrf_protection, self._circuit_breaker
         )
         if precondition_err is not None:
             return precondition_err
