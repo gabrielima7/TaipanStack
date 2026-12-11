@@ -454,12 +454,16 @@ def _check_env_denied(
     name_upper: str,
     name: str,
     denied_names: Sequence[str] | None,
+    *,
+    use_defaults: bool = True,
 ) -> None:
     """Check if the environment variable is in the denied list."""
     if denied_names is not None:
         denied = frozenset(n.upper() for n in denied_names)
-    else:
+    elif use_defaults:
         denied = _DEFAULT_DENIED_ENV_VARS
+    else:
+        return
 
     if name_upper in denied:
         raise SecurityError(
@@ -555,7 +559,12 @@ def guard_env_variable(
 
     name_upper = name.upper()
 
-    _check_env_denied(name_upper, name, denied_names)
+    _check_env_denied(
+        name_upper,
+        name,
+        denied_names,
+        use_defaults=allowed_names is None,
+    )
     _check_env_sensitive(name_upper, name, allowed_names)
 
     # Get the variable

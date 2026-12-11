@@ -322,6 +322,21 @@ class TestGuardEnvVariable:
         with pytest.raises(SecurityError, match="not in allowed list"):
             guard_env_variable("SAFE_VAR", allowed_names=[])
 
+    def test_security_guards_allowed_names_overrides_default_denied(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Test allowed_names permits default-denied vars unless denied_names blocks."""
+        from taipanstack.security.guards import guard_env_variable
+
+        monkeypatch.setenv("API_KEY", "my-key")
+        assert guard_env_variable("API_KEY", allowed_names=["API_KEY"]) == "my-key"
+        with pytest.raises(SecurityError, match="denied"):
+            guard_env_variable(
+                "API_KEY",
+                allowed_names=["API_KEY"],
+                denied_names=["API_KEY"],
+            )
+
 
 def test_security_guards_guard_ssrf_ok_and_other_branches() -> None:
     from taipanstack.core.result import Ok

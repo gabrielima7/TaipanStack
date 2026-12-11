@@ -256,10 +256,10 @@ class TestGuardSsrfSafeUrls:
             )
         assert result.is_ok()
 
-    def test_security_ssrf_invalid_ip_in_addr_info_skipped(
+    def test_security_ssrf_invalid_ip_in_addr_info_blocked(
         self,
     ) -> None:
-        """Invalid IP strings inside addr_info are skipped gracefully."""
+        """Invalid IP strings inside addr_info fail closed with SecurityError."""
         # Simulate a malformed entry followed by a safe public IP
         bad_entry = (socket.AF_INET, socket.SOCK_STREAM, 0, "", ("not-an-ip", 0))
         good_entry = (socket.AF_INET, socket.SOCK_STREAM, 0, "", ("93.184.216.34", 0))
@@ -268,7 +268,8 @@ class TestGuardSsrfSafeUrls:
             return_value=[bad_entry, good_entry],
         ):
             result = guard_ssrf("https://example.com/")
-        assert result.is_ok()
+        assert result.is_err()
+        assert isinstance(cast(Err, result).err_value, SecurityError)
 
 
 class TestGuardSsrfErrorAttrs:
