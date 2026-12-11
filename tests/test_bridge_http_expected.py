@@ -896,3 +896,131 @@ class TestSsrfRedirectGuard:
         assert isinstance(res2, Ok)
         assert caller_response_hooks == [_caller_hook]
         assert caller_calls == [200, 200]
+
+
+class TestHttpBridgeRegressions:
+    """Targeted regression tests for base_url SSRF resolution and CB recovery."""
+
+    @pytest.mark.asyncio
+    async def test_safe_http_client_resolves_base_url_for_ssrf_public_ok(self) -> None:
+        """Relative URL with public base_url resolves before SSRF check."""
+        from taipanstack.bridges.http_bridge import SafeHttpClient
+
+        transport = httpx.MockTransport(
+            lambda request: httpx.Response(200, text="ok")
+        )
+        with patch(
+            "taipanstack.bridges.http_bridge.guard_ssrf",
+            return_value=Ok("https://api.example.com/v1/items"),
+        ) as mock_guard:
+            async with SafeHttpClient(
+                base_url="https://api.example.com",
+                mounts={"all://": transport},
+            ) as client:
+                result = await client.get("/v1/items")
+
+        assert isinstance(result, Ok)
+        assert result.ok_value.status_code == 200
+        mock_guard.assert_called_once_with("https://api.example.com/v1/items")
+
+    @pytest.mark.asyncio
+    async def test_safe_http_client_resolves_private_base_url_blocked_by_ssrf(
+        self,
+    ) -> None:
+        """Relative URL with private base_url is blocked by SSRF protection."""
+        from taipanstack.bridges.http_bridge import SafeHttpClient
+
+        transport = httpx.MockTransport(
+            lambda request: httpx.Response(200, text="should-not-run")
+        )
+        async with SafeHttpClient(
+            base_url="http://127.0.0.1:8080",
+            mounts={"all://": transport},
+        ) as client:
+            result = await client.get("/admin")
+
+        assert isinstance(result, Err)
+        assert isinstance(result.err_value, SecurityError)
+
+    @pytest.mark.asyncio
+    async def test_http_circuit_breaker_records_success_and_closes_half_open(
+        self,
+    ) -> None:
+        """Successful HTTP request records success and closes HALF_OPEN breaker."""
+        from taipanstack.bridges.http_bridge import safe_request
+        from taipanstack.resilience.circuit_breaker import CircuitState
+
+        cb = CircuitBreaker(
+            name="http-recover",
+            failure_threshold=1,
+            success_threshold=1,
+            timeout=0.0,
+        )
+        cb._record_failure(ConnectionError("down"))
+        assert cb.state is CircuitState.OPEN
+
+        mock_response = MagicMock()
+        mock_response.status_code = 200
+        mock_client = AsyncMock()
+        mock_client.request = AsyncMock(return_value=mock_response)
+        mock_client.__aenter__ = AsyncMock(return_value=mock_client)
+        mock_client.__aexit__ = AsyncMock(return_value=False)
+
+        with (
+            patch("taipanstack.bridges.http_bridge._HAS_HTTPX", True),
+            patch("taipanstack.bridges.http_bridge.httpx") as mock_httpx,
+        ):
+            mock_httpx.AsyncClient.return_value = mock_client
+            result = await safe_request(
+                "GET",
+                "https://example.com",
+                ssrf_protection=False,
+                circuit_breaker=cb,
+            )
+
+        assert isinstance(result, Ok)
+        assert cb.state is CircuitState.CLOSED
+
+    @pytest.mark.asyncio
+    async def test_http_503_final_attempt_records_failure_not_close_half_open(
+        self,
+    ) -> None:
+        """503 on final attempt records breaker failure and does not close HALF_OPEN."""
+        from taipanstack.bridges.http_bridge import safe_request
+        from taipanstack.resilience.circuit_breaker import CircuitState
+
+        cb = CircuitBreaker(
+            name="http-503-half-open",
+            failure_threshold=1,
+            success_threshold=1,
+            timeout=0.0,
+        )
+        cb._record_failure(ConnectionError("down"))
+        assert cb.state is CircuitState.OPEN
+
+        mock_response = MagicMock()
+        mock_response.status_code = 503
+        mock_client = AsyncMock()
+        mock_client.request = AsyncMock(return_value=mock_response)
+        mock_client.__aenter__ = AsyncMock(return_value=mock_client)
+        mock_client.__aexit__ = AsyncMock(return_value=False)
+
+        with (
+            patch("taipanstack.bridges.http_bridge._HAS_HTTPX", True),
+            patch("taipanstack.bridges.http_bridge.httpx") as mock_httpx,
+        ):
+            mock_httpx.AsyncClient.return_value = mock_client
+            result = await safe_request(
+                "GET",
+                "https://example.com",
+                ssrf_protection=False,
+                circuit_breaker=cb,
+                retry_config=RetryConfig(
+                    max_attempts=2, initial_delay=0.0, max_delay=0.0, jitter=False
+                ),
+            )
+
+        assert isinstance(result, Ok)
+        assert result.ok_value.status_code == 503
+        assert cb.state is CircuitState.OPEN
+        assert cb.failure_count >= 1
