@@ -388,3 +388,14 @@ def test_security_decorators_timeout_thread_uses_bounded_daemon_thread() -> None
     assert not hasattr(dec_mod, "_get_timeout_executor")
     assert thread_info[-1][0].startswith("taipan-timeout")
     assert thread_info[-1][1] is True
+
+
+def test_timeout_thread_mode_allows_fn_and_seconds_kwargs() -> None:
+    """Decorated functions with 'fn' or 'seconds' kwargs must not collide."""
+    import taipanstack.security.decorators as dec_mod
+
+    @dec_mod.timeout(1.0, use_signal=False)
+    def wait_job(fn: str = "noop", seconds: int = 0) -> tuple[str, int]:
+        return (fn, seconds)
+
+    assert wait_job(fn="sync", seconds=5) == ("sync", 5)

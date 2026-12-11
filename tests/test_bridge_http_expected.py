@@ -1062,3 +1062,91 @@ class TestHttpBridgeRegressions:
         assert isinstance(result, Err)
         assert isinstance(result.err_value, CircuitBreakerError)
         assert calls == 1
+
+    @pytest.mark.asyncio
+    async def test_http_retry_status_503_trips_circuit_breaker_mid_retry(self) -> None:
+        """Retryable HTTP 503 records failure on attempt 1 and aborts attempt 2."""
+        from taipanstack.bridges.http_bridge import safe_request
+        from taipanstack.resilience.circuit_breaker import CircuitBreakerError
+
+        cb = CircuitBreaker(
+            name="http-503-trip-mid-retry", failure_threshold=1, timeout=60.0
+        )
+        calls = 0
+
+        async def status_503(*args: object, **kwargs: object) -> MagicMock:
+            nonlocal calls
+            calls += 1
+            resp = MagicMock()
+            resp.status_code = 503
+            return resp
+
+        mock_client = AsyncMock()
+        mock_client.request = status_503
+        mock_client.__aenter__ = AsyncMock(return_value=mock_client)
+        mock_client.__aexit__ = AsyncMock(return_value=False)
+
+        with (
+            patch("taipanstack.bridges.http_bridge._HAS_HTTPX", True),
+            patch("taipanstack.bridges.http_bridge.httpx") as mock_httpx,
+        ):
+            mock_httpx.AsyncClient.return_value = mock_client
+            result = await safe_request(
+                "GET",
+                "https://example.com",
+                ssrf_protection=False,
+                circuit_breaker=cb,
+                retry_config=RetryConfig(
+                    max_attempts=3, initial_delay=0.0, max_delay=0.0, jitter=False
+                ),
+            )
+
+        assert isinstance(result, Err)
+        assert isinstance(result.err_value, CircuitBreakerError)
+        assert calls == 1
+
+    @pytest.mark.asyncio
+    async def test_http_retry_allows_half_open_probe_after_cooldown(self) -> None:
+        """When CB timeout elapses before retry, attempt 2 probes in HALF_OPEN."""
+        from taipanstack.bridges.http_bridge import safe_request
+        from taipanstack.resilience.circuit_breaker import CircuitState
+
+        cb = CircuitBreaker(
+            name="http-half-open-retry",
+            failure_threshold=1,
+            success_threshold=1,
+            timeout=0.0,
+        )
+        calls = 0
+
+        async def flaky_request(*args: object, **kwargs: object) -> MagicMock:
+            nonlocal calls
+            calls += 1
+            resp = MagicMock()
+            resp.status_code = 503 if calls == 1 else 200
+            return resp
+
+        mock_client = AsyncMock()
+        mock_client.request = flaky_request
+        mock_client.__aenter__ = AsyncMock(return_value=mock_client)
+        mock_client.__aexit__ = AsyncMock(return_value=False)
+
+        with (
+            patch("taipanstack.bridges.http_bridge._HAS_HTTPX", True),
+            patch("taipanstack.bridges.http_bridge.httpx") as mock_httpx,
+        ):
+            mock_httpx.AsyncClient.return_value = mock_client
+            result = await safe_request(
+                "GET",
+                "https://example.com",
+                ssrf_protection=False,
+                circuit_breaker=cb,
+                retry_config=RetryConfig(
+                    max_attempts=2, initial_delay=0.0, max_delay=0.0, jitter=False
+                ),
+            )
+
+        assert isinstance(result, Ok)
+        assert result.ok_value.status_code == 200
+        assert calls == 2
+        assert cb.state is CircuitState.CLOSED

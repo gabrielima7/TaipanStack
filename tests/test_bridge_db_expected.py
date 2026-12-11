@@ -404,3 +404,53 @@ async def test_bridge_db_retry_aborts_when_circuit_breaker_opens() -> None:
     assert isinstance(result, Err)
     assert isinstance(result.err_value, CircuitBreakerError)
     assert calls == 1
+
+
+@pytest.mark.asyncio
+async def test_bridge_db_retry_allows_half_open_probe_after_cooldown() -> None:
+    """When CB timeout elapses before retry, DB attempt 2 probes in HALF_OPEN."""
+    from taipanstack.bridges.db_bridge import ResilientDatabase
+    from taipanstack.resilience.circuit_breaker import CircuitState
+
+    cb = CircuitBreaker(
+        name="db-half-open-retry",
+        failure_threshold=1,
+        success_threshold=1,
+        timeout=0.0,
+    )
+    calls = 0
+
+    mock_session = AsyncMock()
+
+    async def flaky_exec(*args: object, **kwargs: object) -> object:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise RuntimeError("transient db error")
+        return "rows"
+
+    mock_session.execute = flaky_exec
+    mock_session.__aenter__ = AsyncMock(return_value=mock_session)
+    mock_session.__aexit__ = AsyncMock(return_value=False)
+
+    with (
+        patch("taipanstack.bridges.db_bridge._HAS_SQLALCHEMY", True),
+        patch(
+            "taipanstack.bridges.db_bridge.AsyncSession",
+            return_value=mock_session,
+            create=True,
+        ),
+    ):
+        db = ResilientDatabase(
+            MagicMock(),
+            circuit_breaker=cb,
+            retry_config=RetryConfig(
+                max_attempts=2, initial_delay=0.0, max_delay=0.0, jitter=False
+            ),
+        )
+        result = await db.execute(MagicMock())
+
+    assert isinstance(result, Ok)
+    assert result.ok_value == "rows"
+    assert calls == 2
+    assert cb.state is CircuitState.CLOSED
