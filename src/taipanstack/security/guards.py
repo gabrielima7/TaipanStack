@@ -305,15 +305,20 @@ def _check_allowed_commands(
         return
 
     base_command = cmd_list[0]
-    command_name = Path(base_command).name
-    cmd_not_allowed = (
-        command_name not in allowed_commands and base_command not in allowed_commands
-    )
+    if "/" in base_command or "\\" in base_command:
+        cmd_not_allowed = base_command not in allowed_commands
+        display_name = base_command
+    else:
+        command_name = Path(base_command).name
+        cmd_not_allowed = (
+            command_name not in allowed_commands and base_command not in allowed_commands
+        )
+        display_name = command_name
     if cmd_not_allowed:
         raise SecurityError(
-            f"Command not in allowed list: {command_name}",
+            f"Command not in allowed list: {display_name}",
             guard_name="command_injection",
-            value=command_name,
+            value=display_name,
         )
 
 
@@ -562,8 +567,18 @@ def guard_env_variable(
 
     name_upper = name.upper()
 
-    _check_env_denied(name_upper, name, denied_names)
-    _check_env_sensitive(name_upper, name, allowed_names)
+    if allowed_names is not None:
+        if denied_names is not None:
+            _check_env_denied(name_upper, name, denied_names)
+        if not _is_env_allowed(name_upper, allowed_names):
+            raise SecurityError(
+                f"Environment variable '{name}' is not in allowed list",
+                guard_name="env_variable",
+                value=name,
+            )
+    else:
+        _check_env_denied(name_upper, name, denied_names)
+        _check_env_sensitive(name_upper, name, allowed_names)
 
     # Get the variable
     value = os.environ.get(name)
@@ -604,12 +619,14 @@ def _check_ssrf_url_length(url: str) -> Result[str, SecurityError]:
     return Ok(url)
 
 
-def _is_invalid_url_char(c: str) -> bool:
+def _is_invalid_url_char(c: str, *, allow_space: bool = False) -> bool:
+    if allow_space and c == "\x20":
+        return False
     return c <= "\x20" or c in {"\x7f", "\x00"} or not c.isprintable()
 
 
-def _has_invalid_url_chars(url: str) -> bool:
-    return any(_is_invalid_url_char(c) for c in url)
+def _has_invalid_url_chars(url: str, *, allow_space: bool = False) -> bool:
+    return any(_is_invalid_url_char(c, allow_space=allow_space) for c in url)
 
 
 def _fully_unquote_url(url: str) -> Result[str, SecurityError]:
@@ -641,7 +658,7 @@ def _check_ssrf_url_characters(url: str) -> Result[str, SecurityError]:
     if not isinstance(unquoted_res, Ok):
         return unquoted_res
 
-    if _has_invalid_url_chars(unquoted_res.ok_value):
+    if _has_invalid_url_chars(unquoted_res.ok_value, allow_space=True):
         return Err(
             SecurityError(
                 "URL contains invalid characters",
@@ -721,19 +738,9 @@ def _validate_ssrf_url(
     return _validate_ssrf_url_parse(url, allowed_schemes)
 
 
-def _is_ip_address_unsafe_bounds(
-    addr: ipaddress.IPv4Address | ipaddress.IPv6Address,
-) -> bool:
-    return addr.is_private or addr.is_loopback or addr.is_link_local or addr.is_reserved
-
-
 def _is_ip_address_safe(addr: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
     """Evaluate if an ipaddress object represents a safe, public IP."""
-    if _is_ip_address_unsafe_bounds(addr):
-        return False
-    return not (
-        getattr(addr, "is_multicast", False) or getattr(addr, "is_unspecified", False)  # type: ignore[misc]
-    )
+    return addr.is_global and not addr.is_multicast
 
 
 @functools.lru_cache(maxsize=1024)  # type: ignore[misc]
@@ -742,7 +749,7 @@ def _is_ip_safe(raw_ip: str) -> bool:
     try:
         addr = ipaddress.ip_address(raw_ip)
     except ValueError:
-        return True
+        return False
 
     return _is_ip_address_safe(addr)
 
