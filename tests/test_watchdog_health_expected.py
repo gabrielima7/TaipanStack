@@ -294,3 +294,17 @@ async def test_watchdog_health_health_pinger_run_err_branch_expected() -> None:
     await pinger._run()
 
     assert pinger._last_status["t2"] is False
+
+
+@pytest.mark.asyncio
+async def test_watchdog_health_check_target_timeout() -> None:
+    """Hung health check times out and returns Err(TimeoutError)."""
+
+    async def hung() -> bool:
+        await asyncio.sleep(10)
+        return True
+
+    target = HealthTarget(name="hung", check=hung)
+    result = await check_target(target, timeout=0.02)
+    assert isinstance(result, Err)
+    assert isinstance(result.err_value, TimeoutError)

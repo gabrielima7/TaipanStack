@@ -393,3 +393,26 @@ def test_watchdog_resource_resource_watcher_import_success_coverage() -> None:
         else:
             sys.modules.pop("psutil", None)
         importlib.reload(res_mod)
+
+
+@pytest.mark.asyncio
+async def test_watchdog_resource_run_offloads_to_thread() -> None:
+    """ResourceWatcher._run executes check_resources off the event loop thread."""
+    import threading
+
+    loop_thread_id = threading.get_ident()
+    worker_thread_ids: list[int] = []
+
+    def fake_check() -> Ok[ResourceSnapshot]:
+        worker_thread_ids.append(threading.get_ident())
+        return Ok(ResourceSnapshot(cpu_percent=10.0, memory_percent=20.0, timestamp=1.0))
+
+    watcher = ResourceWatcher(interval=0.1)
+    with patch(
+        "taipanstack.resilience.watchdogs.resource_watcher.check_resources",
+        side_effect=fake_check,
+    ):
+        await watcher._run()
+
+    assert len(worker_thread_ids) == 1
+    assert worker_thread_ids[0] != loop_thread_id
