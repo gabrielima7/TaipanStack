@@ -200,6 +200,17 @@ def _collapse_replacements(safe_stem: str, replacement: str) -> str:
     return safe_stem
 
 
+def _sanitize_suffix(suffix: str, replacement: str) -> str:
+    """Sanitize a filename extension, preserving its leading dot if non-empty."""
+    if not suffix:
+        return ""
+    clean_ext = _collapse_replacements(
+        _remove_invalid_chars(suffix[1:], replacement),
+        replacement,
+    ).strip(". ")
+    return f".{clean_ext}" if clean_ext else ""
+
+
 def _truncate_filename(safe_stem: str, suffix: str, max_length: int) -> str:
     """Truncate the filename while keeping the extension if possible."""
     result = f"{safe_stem}{suffix}"
@@ -341,8 +352,9 @@ def sanitize_filename(
 
     safe_stem = _remove_invalid_chars(stem, replacement)
     safe_stem = _collapse_replacements(safe_stem, replacement)
+    safe_suffix = _sanitize_suffix(suffix, replacement)
 
-    return _finalize_filename(safe_stem, replacement, suffix, max_length)
+    return _finalize_filename(safe_stem, replacement, safe_suffix, max_length)
 
 
 def _get_stem(part: str) -> str:

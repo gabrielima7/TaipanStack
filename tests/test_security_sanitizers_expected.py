@@ -188,6 +188,15 @@ class TestSanitizeFilename:
         result = sanitize_filename("a:::b.txt")
         assert "___" not in result  # Collapsed to single _
 
+    def test_security_sanitizers_sanitizes_malicious_suffix(self) -> None:
+        """Null bytes and OS-illegal characters in extensions must be stripped."""
+        assert sanitize_filename("foo.txt\x00<>:?*|") == "foo.txt"
+        assert sanitize_filename("foo.txt\x00") == "foo.txt"
+        assert sanitize_filename("foo.\x00<>") == "foo"
+        assert sanitize_filename("foo.txt ") == "foo.txt"
+        assert sanitize_filename("foo.txt \x00") == "foo.txt"
+        assert sanitize_filename("foo.\x00 txt") == "foo.txt"
+
 
 class TestSanitizePath:
     """Tests for sanitize_path function."""

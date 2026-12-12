@@ -140,16 +140,10 @@ class TestSanitizeFilenameProperties:
         suppress_health_check=[HealthCheck.too_slow, HealthCheck.differing_executors],
     )
     def test_property_sanitizers_no_path_separators(self, text: str) -> None:
-        """Output stem must not contain path separator characters.
-
-        Note: sanitize_filename sanitizes the *stem* only; the extension
-        is preserved as-is from Path(filename).suffix. We therefore only
-        assert on the stem portion of the output.
-        """
+        """Output filename must not contain path separator characters."""
         result = sanitize_filename(text)
-        stem = Path(result).stem
-        assert "/" not in stem
-        assert "\\" not in stem
+        assert "/" not in result
+        assert "\\" not in result
 
     @given(text=nasty_filename)
     @settings(
@@ -157,14 +151,9 @@ class TestSanitizeFilenameProperties:
         suppress_health_check=[HealthCheck.too_slow, HealthCheck.differing_executors],
     )
     def test_property_sanitizers_no_null_bytes(self, text: str) -> None:
-        """Stem portion of output must not contain null bytes.
-
-        Note: sanitize_filename sanitizes the stem only; the extension
-        is preserved as-is from Path(filename).suffix.
-        """
+        """Output filename must not contain null bytes."""
         result = sanitize_filename(text)
-        stem = Path(result).stem
-        assert "\x00" not in stem
+        assert "\x00" not in result
 
     @given(
         text=st.text(
@@ -199,17 +188,12 @@ class TestSanitizeFilenameProperties:
         suppress_health_check=[HealthCheck.too_slow, HealthCheck.differing_executors],
     )
     def test_property_sanitizers_no_windows_reserved_chars(self, text: str) -> None:
-        """Stem portion of output must not contain Windows-reserved characters.
-
-        Note: sanitize_filename sanitizes the stem but preserves the
-        extension byte-for-byte. We therefore only check the stem.
-        """
+        """Output filename must not contain Windows-reserved characters."""
         result = sanitize_filename(text)
-        stem = Path(result).stem
         reserved = set('<>:"|?*')
-        for ch in stem:
+        for ch in result:
             assert ch not in reserved, (
-                f"Reserved char {ch!r} found in stem {stem!r} (full: {result!r})"
+                f"Reserved char {ch!r} found in output {result!r}"
             )
 
     def test_property_sanitizers_mutmut_boundaries_and_limits(

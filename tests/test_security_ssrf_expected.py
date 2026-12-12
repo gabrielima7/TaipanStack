@@ -401,3 +401,50 @@ def test_security_ssrf_allows_percent_encoded_space_rejects_controls() -> None:
     ):
         err_res = guard_ssrf(bad_url)
         assert err_res.is_err(), f"Expected rejection for {bad_url}"
+
+
+def test_security_ssrf_blocks_reserved_ipv6_embedded_addresses() -> None:
+    """NAT64 and IPv4-compatible IPv6 reserved ranges must be blocked."""
+    for ip in ("64:ff9b::127.0.0.1", "64:ff9b::169.254.169.254", "::127.0.0.1"):
+        entry = [(socket.AF_INET6, socket.SOCK_STREAM, 0, "", (ip, 0, 0, 0))]
+        with patch(
+            "taipanstack.security.guards.socket.getaddrinfo",
+            return_value=entry,
+        ):
+            result = guard_ssrf("https://reserved-v6.example.com/")
+        assert result.is_err(), f"Expected SSRF block for {ip}"
+        assert isinstance(cast(Err, result).err_value, SecurityError)
+
+
+def test_security_ssrf_empty_dns_result_blocked() -> None:
+    """Empty getaddrinfo results must fail closed with SecurityError."""
+    with patch(
+        "taipanstack.security.guards.socket.getaddrinfo",
+        return_value=[],
+    ):
+        result = guard_ssrf("https://empty-dns.example.com/")
+    assert result.is_err()
+    assert isinstance(cast(Err, result).err_value, SecurityError)
+
+
+def test_security_ssrf_ipv4_mapped_ipv6_follows_underlying_ipv4() -> None:
+    """Public IPv4-mapped IPv6 is allowed; private IPv4-mapped IPv6 is blocked."""
+    public_mapped = [
+        (socket.AF_INET6, socket.SOCK_STREAM, 0, "", ("::ffff:93.184.216.34", 0, 0, 0))
+    ]
+    with patch(
+        "taipanstack.security.guards.socket.getaddrinfo",
+        return_value=public_mapped,
+    ):
+        assert guard_ssrf("https://dual-stack.example.com/").is_ok()
+
+    private_mapped = [
+        (socket.AF_INET6, socket.SOCK_STREAM, 0, "", ("::ffff:127.0.0.1", 0, 0, 0))
+    ]
+    with patch(
+        "taipanstack.security.guards.socket.getaddrinfo",
+        return_value=private_mapped,
+    ):
+        result = guard_ssrf("https://mapped-loopback.example.com/")
+    assert result.is_err()
+    assert isinstance(cast(Err, result).err_value, SecurityError)
