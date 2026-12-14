@@ -189,3 +189,23 @@ def test_security_validators_type_error_message_for_tuple_expected_types() -> No
 
     with pytest.raises(TypeError, match="Value must be int, got bool"):
         _validate_type(True, int, "Value")
+
+
+def test_security_validators_validate_url_allows_percent_encoded_space() -> None:
+    """Percent-encoded %20 is allowed while raw spaces and encoded controls are rejected."""
+    url = "https://example.com/my%20file?q=hello%20world"
+    assert validate_url(url) == url
+
+    for bad_url in (
+        "https://example.com/raw space",
+        "https://example.com/a%0ab",
+        "https://example.com/a%00b",
+        "https://example.com/a%7fb",
+        "https://exa%20mple.com/",
+        "https://exa%2520mple.com/",
+    ):
+        with pytest.raises(ValueError, match="invalid characters"):
+            validate_url(bad_url)
+
+    with pytest.raises(ValueError, match="invalid characters"):
+        validate_email("a b@example.com")

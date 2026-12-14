@@ -423,3 +423,14 @@ class TestEnsureDir:
         monkeypatch.setattr(Path, "mkdir", mock_mkdir)
 
         ensure_dir(root)
+
+
+def test_utils_filesystem_null_byte_without_base_dir_blocked() -> None:
+    """Null bytes in paths must be blocked with SecurityError even when base_dir is None."""
+    res = safe_read("bad\x00file.txt")
+    assert isinstance(res, Err)
+    assert isinstance(res.err_value, SecurityError)
+    assert res.err_value.guard_name == "path_traversal"
+
+    with pytest.raises(SecurityError, match="null bytes"):
+        ensure_dir("bad\x00dir")

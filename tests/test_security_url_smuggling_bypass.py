@@ -4,7 +4,7 @@ from hypothesis import strategies as st
 from taipanstack.security.validators import validate_url
 
 control_char_url_encoded_strategy = st.builds(
-    lambda c: f"https://example.com/%{ord(c):02x}foo", st.characters(max_codepoint=0x20)
+    lambda c: f"https://example.com/%{ord(c):02x}foo", st.characters(max_codepoint=0x1F)
 )
 
 
