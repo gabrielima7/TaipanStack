@@ -732,7 +732,9 @@ def _validate_ssrf_url(
 
 def _is_ip_address_safe(addr: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
     """Evaluate if an ipaddress object represents a safe, public IP."""
-    return addr.is_global and not addr.is_multicast
+    if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
+        addr = addr.ipv4_mapped
+    return addr.is_global and not addr.is_multicast and not addr.is_reserved
 
 
 @functools.lru_cache(maxsize=1024)  # type: ignore[misc]
@@ -751,6 +753,14 @@ def _check_ip_safety(hostname: str) -> Result[None, SecurityError]:
     try:
         addr_infos = socket.getaddrinfo(hostname, None)
     except (socket.gaierror, UnicodeError):
+        return Err(
+            SecurityError(
+                "Hostname could not be resolved or contains invalid characters",
+                guard_name="ssrf",
+            ),
+        )
+
+    if not addr_infos:
         return Err(
             SecurityError(
                 "Hostname could not be resolved or contains invalid characters",
