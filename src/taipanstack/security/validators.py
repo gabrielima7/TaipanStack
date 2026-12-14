@@ -260,21 +260,11 @@ def validate_python_version(version: str) -> str:
     return version
 
 
-_CONTROL_CHARS_RE = re.compile(r"[\x00-\x20\x7f]")
-
-
-def _has_control_chars(text: str) -> bool:
-    """Check if string contains control characters."""
-    return bool(_CONTROL_CHARS_RE.search(text))
-
-
-def _has_invalid_chars(text: str) -> bool:
+def _has_invalid_chars(text: str, *, allow_space: bool = False) -> bool:
     """Check if string contains any invalid characters."""
-    if "\x00" in text:
-        return True
     if not text.isprintable():
         return True
-    return _has_control_chars(text)
+    return not allow_space and " " in text
 
 
 def _check_email_basics(email: str) -> None:
@@ -350,10 +340,6 @@ def _check_url_length(url: str) -> None:
         raise ValueError(msg)
 
 
-def _has_invalid_url_chars(url: str) -> bool:
-    return _has_invalid_chars(url)
-
-
 def _fully_unquote_url(url: str) -> str:
     """Recursively unquote URL to catch nested invalid characters."""
     current = url
@@ -368,7 +354,9 @@ def _fully_unquote_url(url: str) -> str:
 
 def _check_url_characters(url: str) -> None:
     """Check URL character constraints."""
-    if _has_invalid_url_chars(url) or _has_invalid_url_chars(_fully_unquote_url(url)):
+    if _has_invalid_chars(url) or _has_invalid_chars(
+        _fully_unquote_url(url), allow_space=True
+    ):
         msg = "URL contains invalid characters"
         raise ValueError(msg)
 
@@ -413,6 +401,10 @@ def _check_url_domain(
 
     if not parsed.hostname:
         msg = "URL must have a domain"
+        raise ValueError(msg)
+
+    if _has_invalid_chars(_fully_unquote_url(parsed.netloc)):
+        msg = "URL contains invalid characters"
         raise ValueError(msg)
 
     if require_tld:

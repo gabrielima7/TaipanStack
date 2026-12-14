@@ -62,8 +62,14 @@ def _validate_path(
     if base_dir is not None:
         return guard_path_traversal(path, base_dir, allow_symlinks=allow_symlinks)
 
-    # Check for explicit traversal patterns
-    path_str = str(path).lower()
+    # Check for null bytes and explicit traversal patterns
+    raw_path = str(path)
+    if "\x00" in raw_path:
+        raise SecurityError(
+            "Path contains null bytes",
+            guard_name="path_traversal",
+        )
+    path_str = raw_path.lower()
     if TRAVERSAL_REGEX.search(path_str):
         raise SecurityError(
             "Path traversal pattern detected",
