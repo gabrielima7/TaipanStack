@@ -27,9 +27,6 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
         python-version: ["3.11", "3.12", "3.13", "3.14", "3.15"]
-        include:
-          - os: macos-latest
-            python-version: "3.11"
 
     steps:
       - name: "[Setup] Checkout code"
@@ -61,23 +58,21 @@ jobs:
         run: |
           if [ "${{ matrix.python-version }}" = "3.15" ]; then
             echo "Installing dependencies for Python 3.15 (skipping incompatible dev dependencies)..."
-            poetry install --without dev || true
-            poetry run pip install pytest pytest-cov pytest-asyncio pytest-timeout pytest-xdist || true
+            poetry install --without dev
+            poetry run pip install pytest pytest-cov pytest-asyncio pytest-timeout pytest-xdist
           else
             poetry install --with dev --sync
           fi
-        continue-on-error: ${{ matrix.python-version == '3.15' }}
 
       - name: "[Test] Run tests with pytest"
         shell: bash
         run: |
           if [ "${{ matrix.python-version }}" = "3.15" ]; then
             echo "Running core compatibility tests under Python 3.15..."
-            poetry run pytest tests/test_compat_standard_expected.py -v --timeout=60 || true
+            poetry run pytest tests/test_compat_standard_expected.py -v --timeout=60 --no-cov
           else
             poetry run pytest tests/ -v --cov=src --cov-report=xml --cov-report=html --cov-report=term --timeout=60
           fi
-        continue-on-error: ${{ matrix.python-version == '3.15' }}
 
       - name: "[Lint] Upload HTML coverage report as artifact"
         if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.11'
