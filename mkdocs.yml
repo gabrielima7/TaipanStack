@@ -9,6 +9,8 @@ site_author: gabrielima7
 repo_url: https://github.com/gabrielima7/TaipanStack
 repo_name: gabrielima7/TaipanStack
 edit_uri: edit/main/docs/
+exclude_docs: |
+  superpowers/
 
 # ── Theme ────────────────────────────────────────────────────────────────────
 theme:
@@ -100,7 +102,6 @@ nav:
   - Architecture: architecture.md
   - Agents Guidelines: agents.md
   - API Reference:
-      - App: api/app.md
       - Core (Result): api/core.md
       - Config: api/config.md
       - Security: api/security.md
