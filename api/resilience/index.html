@@ -290,7 +290,7 @@
     
     
       <li class="md-tabs__item md-tabs__item--active">
-        <a href="../app/" class="md-tabs__link">
+        <a href="../core/" class="md-tabs__link">
           
   
   
@@ -350,7 +350,7 @@
     
     
       <li class="md-tabs__item">
-        <a href="../../releases/v0.6.4/" class="md-tabs__link">
+        <a href="../../releases/v0.8.0/" class="md-tabs__link">
           
   
   
@@ -584,34 +584,6 @@
 
           </label>
           <ul class="md-nav__list" data-md-scrollfix>
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../app/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    App
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
             
               
                 
@@ -1078,6 +1050,17 @@
     <span class="md-ellipsis">
       
         <code class="doc-symbol doc-symbol-toc doc-symbol-function"></code>&nbsp;fallback
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#taipanstack.resilience.resilience.run_with_daemon_thread_timeout" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        <code class="doc-symbol doc-symbol-toc doc-symbol-function"></code>&nbsp;run_with_daemon_thread_timeout
       
     </span>
   </a>
@@ -2244,6 +2227,118 @@
 
           </label>
           <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../releases/v0.8.0/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    v0.8.0
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../releases/v0.7.6/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    v0.7.6
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../releases/v0.7.5/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    v0.7.5
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../releases/v0.7.0/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    v0.7.0
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
             
               
                 
@@ -4003,6 +4098,17 @@
     <span class="md-ellipsis">
       
         <code class="doc-symbol doc-symbol-toc doc-symbol-function"></code>&nbsp;fallback
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#taipanstack.resilience.resilience.run_with_daemon_thread_timeout" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        <code class="doc-symbol doc-symbol-toc doc-symbol-function"></code>&nbsp;run_with_daemon_thread_timeout
       
     </span>
   </a>
@@ -6194,6 +6300,34 @@ the fallback value is returned wrapped in an Ok().</p>
           </tr>
       </tbody>
     </table>
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h2 id="taipanstack.resilience.resilience.run_with_daemon_thread_timeout" class="doc doc-heading">
+<code class="doc-symbol doc-symbol-heading doc-symbol-function"></code>            <span class="doc doc-object-name doc-function-name">run_with_daemon_thread_timeout</span>
+
+
+<a href="#taipanstack.resilience.resilience.run_with_daemon_thread_timeout" class="headerlink" title="Permanent link">&para;</a></h2>
+<div class="language-python doc-signature highlight"><pre><span></span><code><span id="__span-0-1"><span class="nf">run_with_daemon_thread_timeout</span><span class="p">(</span>
+</span><span id="__span-0-2">    <span class="n">fn</span><span class="p">:</span> <span class="n"><span title="collections.abc.Callable">Callable</span></span><span class="p">[</span><span class="o">...</span><span class="p">,</span> <span class="n"><span title="taipanstack.resilience.resilience.T">T</span></span><span class="p">],</span>
+</span><span id="__span-0-3">    <span class="n">seconds</span><span class="p">:</span> <span class="n"><span title="float">float</span></span><span class="p">,</span>
+</span><span id="__span-0-4">    <span class="o">/</span><span class="p">,</span>
+</span><span id="__span-0-5">    <span class="o">*</span><span class="n">args</span><span class="p">:</span> <span class="n"><span title="object">object</span></span><span class="p">,</span>
+</span><span id="__span-0-6">    <span class="o">**</span><span class="n">kwargs</span><span class="p">:</span> <span class="n"><span title="object">object</span></span><span class="p">,</span>
+</span><span id="__span-0-7"><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="taipanstack.resilience.resilience.T">T</span></span>
+</span></code></pre></div>
+
+    <div class="doc doc-contents ">
+
+        <p>Run a callable in a bounded daemon thread with a timeout.</p>
+<p>Uses a bounded semaphore to cap concurrent timeout threads and daemon
+threads so timed-out workers never hang interpreter shutdown.</p>
 
 
     </div>
@@ -10999,7 +11133,7 @@ await pinger.start()</p>
 
   
       dataclass
-   (taipanstack.resilience.watchdogs.health_pinger.HealthTarget)" href="#taipanstack.resilience.watchdogs.health_pinger.HealthTarget">HealthTarget</a></span><span class="p">,</span>
+   (taipanstack.resilience.watchdogs.health_pinger.HealthTarget)" href="#taipanstack.resilience.watchdogs.health_pinger.HealthTarget">HealthTarget</a></span><span class="p">,</span> <span class="o">*</span><span class="p">,</span> <span class="n">timeout</span><span class="p">:</span> <span class="n"><span title="float">float</span></span> <span class="o">=</span> <span class="mf">10.0</span>
 </span><span id="__span-0-3"><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="taipanstack.core.result.Result">Result</span></span><span class="p">[</span><span class="n"><span title="bool">bool</span></span><span class="p">,</span> <span class="n"><span title="Exception">Exception</span></span><span class="p">]</span>
 </span></code></pre></div>
 
@@ -11037,6 +11171,26 @@ await pinger.start()</p>
               </p>
             </td>
           </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>timeout</code>
+            </td>
+            <td class="doc-param-details">
+              <div class="doc-md-description">
+                <p>Maximum seconds to wait for the check.</p>
+              </div>
+              <p>
+                  <span class="doc-param-annotation">
+                    <b>TYPE:</b>
+                      <code><span title="float">float</span></code>
+                  </span>
+                  <span class="doc-param-default">
+                    <b>DEFAULT:</b>
+                      <code>10.0</code>
+                  </span>
+              </p>
+            </td>
+          </tr>
       </tbody>
     </table>
 
@@ -11069,7 +11223,7 @@ await pinger.start()</p>
             </td>
             <td class="doc-returns-details">
               <div class="doc-md-description">
-                <p><code>Err</code> if the check itself raises.</p>
+                <p><code>Err</code> if the check itself raises or times out.</p>
               </div>
             </td>
           </tr>

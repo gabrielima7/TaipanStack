@@ -290,7 +290,7 @@
     
     
       <li class="md-tabs__item md-tabs__item--active">
-        <a href="../app/" class="md-tabs__link">
+        <a href="../core/" class="md-tabs__link">
           
   
   
@@ -350,7 +350,7 @@
     
     
       <li class="md-tabs__item">
-        <a href="../../releases/v0.6.4/" class="md-tabs__link">
+        <a href="../../releases/v0.8.0/" class="md-tabs__link">
           
   
   
@@ -592,34 +592,6 @@
   
   
     <li class="md-nav__item">
-      <a href="../app/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    App
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
       <a href="../core/" class="md-nav__link">
         
   
@@ -806,6 +778,17 @@
     <span class="md-ellipsis">
       
         <code class="doc-symbol doc-symbol-toc doc-symbol-function"></code>&nbsp;guard_env_variable
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#taipanstack.security.guards.resolve_safe_ip" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        <code class="doc-symbol doc-symbol-toc doc-symbol-function"></code>&nbsp;resolve_safe_ip
       
     </span>
   </a>
@@ -1667,6 +1650,118 @@
 
           </label>
           <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../releases/v0.8.0/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    v0.8.0
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../releases/v0.7.6/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    v0.7.6
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../releases/v0.7.5/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    v0.7.5
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../releases/v0.7.0/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    v0.7.0
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
             
               
                 
@@ -3217,6 +3312,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#taipanstack.security.guards.resolve_safe_ip" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        <code class="doc-symbol doc-symbol-toc doc-symbol-function"></code>&nbsp;resolve_safe_ip
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#taipanstack.security.guards.guard_ssrf" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -4472,6 +4578,30 @@ SecurityError: [command_injection] Dangerous characters detected</p>
           </tr>
       </tbody>
     </table>
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h2 id="taipanstack.security.guards.resolve_safe_ip" class="doc doc-heading">
+<code class="doc-symbol doc-symbol-heading doc-symbol-function"></code>            <span class="doc doc-object-name doc-function-name">resolve_safe_ip</span>
+
+
+<a href="#taipanstack.security.guards.resolve_safe_ip" class="headerlink" title="Permanent link">&para;</a></h2>
+<div class="language-python doc-signature highlight"><pre><span></span><code><span id="__span-0-1"><span class="nf">resolve_safe_ip</span><span class="p">(</span>
+</span><span id="__span-0-2">    <span class="n">url</span><span class="p">:</span> <span class="n"><span title="str">str</span></span><span class="p">,</span>
+</span><span id="__span-0-3">    <span class="o">*</span><span class="p">,</span>
+</span><span id="__span-0-4">    <span class="n">allowed_schemes</span><span class="p">:</span> <span class="n"><span title="frozenset">frozenset</span></span><span class="p">[</span><span class="n"><span title="str">str</span></span><span class="p">]</span> <span class="o">=</span> <span class="n"><span title="taipanstack.security.guards._ALLOWED_SSRF_SCHEMES">_ALLOWED_SSRF_SCHEMES</span></span><span class="p">,</span>
+</span><span id="__span-0-5"><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="result.Result">Result</span></span><span class="p">[</span><span class="n"><span title="tuple">tuple</span></span><span class="p">[</span><span class="n"><span title="str">str</span></span><span class="p">,</span> <span class="n"><span title="str">str</span></span><span class="p">],</span> <span class="n"><a class="autorefs autorefs-internal" title="            SecurityError (taipanstack.security.guards.SecurityError)" href="#taipanstack.security.guards.SecurityError">SecurityError</a></span><span class="p">]</span>
+</span></code></pre></div>
+
+    <div class="doc doc-contents ">
+
+        <p>Validate a URL against SSRF and return <code>Ok((url, safe_ip))</code>.</p>
 
 
     </div>
@@ -6740,7 +6870,7 @@ All operations return <code>Result</code> types.</p>
 <a href="#taipanstack.security.jwt.encode_jwt" class="headerlink" title="Permanent link">&para;</a></h2>
 <div class="language-python doc-signature highlight"><pre><span></span><code><span id="__span-0-1"><span class="nf">encode_jwt</span><span class="p">(</span>
 </span><span id="__span-0-2">    <span class="n">payload</span><span class="p">:</span> <span class="n"><span title="taipanstack.security.jwt.JWTPayload">JWTPayload</span></span><span class="p">,</span>
-</span><span id="__span-0-3">    <span class="n">secret_key</span><span class="p">:</span> <span class="n"><span title="str">str</span></span><span class="p">,</span>
+</span><span id="__span-0-3">    <span class="n">secret_key</span><span class="p">:</span> <span class="n"><span title="str">str</span></span> <span class="o">|</span> <span class="n"><span title="bytes">bytes</span></span><span class="p">,</span>
 </span><span id="__span-0-4">    <span class="n">algorithm</span><span class="p">:</span> <span class="n"><span title="str">str</span></span> <span class="o">=</span> <span class="s2">"HS256"</span><span class="p">,</span>
 </span><span id="__span-0-5"><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="str">str</span></span>
 </span></code></pre></div>
@@ -6786,7 +6916,7 @@ All operations return <code>Result</code> types.</p>
               <p>
                   <span class="doc-param-annotation">
                     <b>TYPE:</b>
-                      <code><span title="str">str</span></code>
+                      <code><span title="str">str</span> | <span title="bytes">bytes</span></code>
                   </span>
               </p>
             </td>
@@ -6862,7 +6992,7 @@ All operations return <code>Result</code> types.</p>
           <tr class="doc-section-item">
             <td>
               <span class="doc-raises-annotation">
-                  <code><span title="jwt.exceptions.PyJWTError">PyJWTError</span></code>
+                  <code><span title="PyJWTError">PyJWTError</span></code>
               </span>
             </td>
             <td class="doc-raises-details">
@@ -6889,7 +7019,7 @@ All operations return <code>Result</code> types.</p>
 <a href="#taipanstack.security.jwt.decode_jwt" class="headerlink" title="Permanent link">&para;</a></h2>
 <div class="language-python doc-signature highlight"><pre><span></span><code><span id="__span-0-1"><span class="nf">decode_jwt</span><span class="p">(</span>
 </span><span id="__span-0-2">    <span class="n">token</span><span class="p">:</span> <span class="n"><span title="str">str</span></span><span class="p">,</span>
-</span><span id="__span-0-3">    <span class="n">secret_key</span><span class="p">:</span> <span class="n"><span title="str">str</span></span><span class="p">,</span>
+</span><span id="__span-0-3">    <span class="n">secret_key</span><span class="p">:</span> <span class="n"><span title="str">str</span></span> <span class="o">|</span> <span class="n"><span title="bytes">bytes</span></span><span class="p">,</span>
 </span><span id="__span-0-4">    <span class="n">algorithms</span><span class="p">:</span> <span class="n"><span title="list">list</span></span><span class="p">[</span><span class="n"><span title="str">str</span></span><span class="p">],</span>
 </span><span id="__span-0-5">    <span class="n">audience</span><span class="p">:</span> <span class="n"><span title="str">str</span></span> <span class="o">|</span> <span class="n"><span title="collections.abc.Iterable">Iterable</span></span><span class="p">[</span><span class="n"><span title="str">str</span></span><span class="p">],</span>
 </span><span id="__span-0-6"><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="taipanstack.security.jwt.JWTPayload">JWTPayload</span></span>
@@ -6937,7 +7067,7 @@ and validated. Explicitly rejects the "none" algorithm.</p>
               <p>
                   <span class="doc-param-annotation">
                     <b>TYPE:</b>
-                      <code><span title="str">str</span></code>
+                      <code><span title="str">str</span> | <span title="bytes">bytes</span></code>
                   </span>
               </p>
             </td>
@@ -7025,7 +7155,7 @@ and validated. Explicitly rejects the "none" algorithm.</p>
           <tr class="doc-section-item">
             <td>
               <span class="doc-raises-annotation">
-                  <code><span title="jwt.exceptions.PyJWTError">PyJWTError</span></code>
+                  <code><span title="PyJWTError">PyJWTError</span></code>
               </span>
             </td>
             <td class="doc-raises-details">

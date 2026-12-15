@@ -67,7 +67,7 @@
             <a id="nextFileLink" class="nav" href="z_036919801407e44e_orchestrator_py.html">&#xbb; next</a>
             &nbsp; &nbsp; &nbsp;
             <a class="nav" href="https://coverage.readthedocs.io/en/7.15.1">coverage.py v7.15.1</a>,
-            created at 2026-11-23 17:43 +0000
+            created at 2026-12-15 18:15 +0000
         </p>
         <aside class="hidden">
             <button type="button" class="button_next_chunk" data-shortcut="j"></button>
@@ -303,7 +303,7 @@
     <p class="pln"><span class="n"><a id="t219" href="#t219">219</a></span><span class="t">&nbsp;</span><span class="r"></span></p>
     <p class="pln"><span class="n"><a id="t220" href="#t220">220</a></span><span class="t"><span class="str">        """</span>&nbsp;</span><span class="r"></span></p>
     <p class="pln"><span class="n"><a id="t221" href="#t221">221</a></span><span class="t">        <span class="com"># Check queue capacity</span>&nbsp;</span><span class="r"></span></p>
-    <p class="run"><span class="n"><a id="t222" href="#t222">222</a></span><span class="t">        <span class="key">if</span> <span class="nam">self</span><span class="op">.</span><span class="nam">_queued</span> <span class="op">>=</span> <span class="nam">self</span><span class="op">.</span><span class="nam">_max_queue</span><span class="op">:</span>&nbsp;</span><span class="r"></span></p>
+    <p class="run"><span class="n"><a id="t222" href="#t222">222</a></span><span class="t">        <span class="key">if</span> <span class="nam">self</span><span class="op">.</span><span class="nam">_active</span> <span class="op">+</span> <span class="nam">self</span><span class="op">.</span><span class="nam">_queued</span> <span class="op">>=</span> <span class="nam">self</span><span class="op">.</span><span class="nam">_max_concurrent</span> <span class="op">+</span> <span class="nam">self</span><span class="op">.</span><span class="nam">_max_queue</span><span class="op">:</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t223" href="#t223">223</a></span><span class="t">            <span class="key">return</span> <span class="nam">Err</span><span class="op">(</span>&nbsp;</span><span class="r"></span></p>
     <p class="run run2"><span class="n"><a id="t224" href="#t224">224</a></span><span class="t">                <span class="nam">BulkheadFullError</span><span class="op">(</span>&nbsp;</span><span class="r"></span></p>
     <p class="run run2"><span class="n"><a id="t225" href="#t225">225</a></span><span class="t">                    <span class="nam">self</span><span class="op">.</span><span class="nam">name</span><span class="op">,</span>&nbsp;</span><span class="r"></span></p>
@@ -351,7 +351,7 @@
             <a class="nav" href="z_036919801407e44e_orchestrator_py.html">&#xbb; next</a>
             &nbsp; &nbsp; &nbsp;
             <a class="nav" href="https://coverage.readthedocs.io/en/7.15.1">coverage.py v7.15.1</a>,
-            created at 2026-11-23 17:43 +0000
+            created at 2026-12-15 18:15 +0000
         </p>
     </div>
 </footer>
