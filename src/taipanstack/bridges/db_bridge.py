@@ -37,7 +37,7 @@ try:
     _DEFAULT_DB_RETRYABLE_EXCEPTIONS: tuple[type[Exception], ...] = (
         ConnectionError,
         TimeoutError,
-        _SQLAlchemyOperationalError,
+        _SQLAlchemyOperationalError,  # type: ignore[misc]
     )
 except ImportError:
     _HAS_SQLALCHEMY = False
