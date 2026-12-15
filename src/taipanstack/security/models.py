@@ -76,7 +76,7 @@ def _redact_repr_value(
     seen.add(obj_id)
     try:
         if isinstance(value, BaseModel):  # type: ignore[misc]
-            pairs: Iterator[tuple[object, object]] = iter(value.__repr_args__())  # type: ignore[misc]
+            pairs: Iterator[tuple[object, object]] = iter(value.__repr_args__())
             result: object = _redact_repr_pairs(pairs, seen, depth)
         elif isinstance(value, Mapping):
             result = _redact_repr_pairs(iter(value.items()), seen, depth)

@@ -1,5 +1,6 @@
 """Tests for security decorators."""
 
+import sys
 import time
 import warnings
 
@@ -247,6 +248,9 @@ class TestTimeout:
             def func() -> None:
                 return None
 
+    @pytest.mark.skipif(
+        sys.platform == "win32", reason="SIGALRM not supported on Windows"
+    )
     def test_security_decorators_nested_signal_timeout_restores_outer(self) -> None:
         """Inner signal timeout must restore outer timer on exit."""
 
@@ -264,6 +268,9 @@ class TestTimeout:
             outer_slow()
         assert exc_info.value.func_name == "outer_slow"
 
+    @pytest.mark.skipif(
+        sys.platform == "win32", reason="SIGALRM not supported on Windows"
+    )
     def test_security_decorators_nested_signal_timeout_clamps_to_outer(self) -> None:
         """Inner timeout longer than outer remaining time must not extend outer deadline."""
 
@@ -389,10 +396,11 @@ class TestWindowsSignalCoverage:
         mock_signal.SIGALRM = 14
         mock_signal.ITIMER_REAL = 0
 
-        def mock_setitimer(which, seconds):
+        def mock_setitimer(which, seconds, interval=0.0):
             return None
 
         mock_signal.setitimer = mock_setitimer
+        mock_signal.getitimer.return_value = (0.0, 0.0)
 
         with patch.object(decorators, "signal", mock_signal, create=True):
             result = decorators._timeout_with_signal(lambda: "success", 1.0, (), {})
@@ -415,6 +423,17 @@ class TestWindowsSignalCoverage:
                     return "ok"
 
                 assert dummy() == "ok"
+
+        with patch.object(decorators, "signal", mock_signal, create=True):
+            mock_signal.getitimer.return_value = (0.5, 0.0)
+            assert (
+                decorators._timeout_with_signal(lambda: "clamped", 1.0, (), {})
+                == "clamped"
+            )
+            assert (
+                decorators._timeout_with_signal(lambda: "restored", 0.2, (), {})
+                == "restored"
+            )
 
 
 def test_security_decorators_timeout_thread_uses_bounded_daemon_thread() -> None:
