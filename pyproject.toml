@@ -85,14 +85,11 @@ dev = [
     "pytest-timeout (>=2.3.0)",
     "pytest-xdist (>=3.6.0)",
     "vulture (>=2.11)",
-    "polyfactory (>=2.0.0)",
     "structlog (>=25.5.0,<26.0.0)",
     "import-linter (>=2.1)",
     "gitingest (>=0.1.0)",
     "pytest-asyncio (>=0.23.0)",
     "pip-audit (>=2.10.0,<3.0.0)",
-    "cyclonedx-python-lib (>=11.7.0,<12.0.0)",
-    "radon (>=6.0.1,<7.0.0)",
     # Security: CVE fix - requests <2.33.0 has insecure temp file reuse (CWE-377)
     # Dependabot alert #17 - CVSS 4.4/10 Moderate
     "requests (>=2.33.0)",
@@ -101,11 +98,8 @@ dev = [
     # Pinned to latest available; monitor for upstream fix in pygments >2.19.2
     "pygments (>=2.19.2)",
     "hypothesis (>=6.151.12,<7.0.0)",
-    "authlib (>=1.6.11,<2.0.0)",
-    "joserfc (>=1.7.6)",
     "cryptography (>=46.0.7,<52.0.0)",
     "mutmut (>=3.0.0,<4.0.0)",
-    "mkdocs-material (>=9.7.7,<10.0.0)",
 ]
 
 docs = [
@@ -213,7 +207,7 @@ warn_required_dynamic_aliases = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-v --strict-markers --timeout=60 --cov=src --cov-report=html --cov-report=term-missing"
+addopts = "-v --strict-markers --timeout=60 --cov=src/taipanstack --cov-report=html --cov-report=term-missing"
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 markers = [
@@ -224,7 +218,7 @@ markers = [
 
 [tool.coverage.run]
 branch = true
-source = ["src"]
+source = ["src/taipanstack"]
 omit = ["*/tests/*", "*/__pycache__/*", "*/conftest.py"]
 
 [tool.coverage.report]

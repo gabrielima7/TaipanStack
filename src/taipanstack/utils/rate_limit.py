@@ -7,7 +7,6 @@ returns a ``Result`` type encapsulating the original return value
 or a ``RateLimitError`` error.
 """
 
-import contextlib
 import functools
 import inspect
 import math
@@ -31,36 +30,14 @@ class RateLimitError(Exception):
         """Initialize the RateLimitError.
 
         Args:
-            message: The error message to display.Defaults to "Rate limit exceeded".
+            message: The error message to display. Defaults to "Rate limit exceeded".
 
         """
         super().__init__(message)
 
 
 class RateLimiter:
-    """Token bucket rate limiter logic."""
-
-    def _is_finite_number(self, val: float | int) -> bool:
-        return isinstance(val, (int, float)) and math.isfinite(val)
-
-    def _validate_finite(self, max_calls: int, time_window: float) -> None:
-        """Check if parameters are finite numbers."""
-        if not self._is_finite_number(max_calls) or not self._is_finite_number(
-            time_window
-        ):
-            raise ValueError("max_calls and time_window must be finite numbers")
-
-    def _validate_positive(self, max_calls: int, time_window: float) -> None:
-        """Check if parameters are positive."""
-        if max_calls <= 0:
-            raise ValueError("max_calls and time_window must be > 0.0")
-        if time_window <= 0:
-            raise ValueError("max_calls and time_window must be > 0.0")
-
-    def _validate_init_params(self, max_calls: int, time_window: float) -> None:
-        """Validate initialization parameters."""
-        self._validate_finite(max_calls, time_window)
-        self._validate_positive(max_calls, time_window)
+    """Thread-safe in-memory token bucket rate limiter."""
 
     def __init__(self, max_calls: int, time_window: float) -> None:
         """Initialize the token bucket.
@@ -70,173 +47,21 @@ class RateLimiter:
             time_window: The time window in seconds.
 
         """
-        self._validate_init_params(max_calls, time_window)
+        if (
+            not isinstance(max_calls, (int, float))
+            or not isinstance(time_window, (int, float))
+            or not math.isfinite(max_calls)
+            or not math.isfinite(time_window)
+        ):
+            raise ValueError("max_calls and time_window must be finite numbers")
+        if max_calls <= 0 or time_window <= 0:
+            raise ValueError("max_calls and time_window must be > 0.0")
+
         self.capacity: float = float(max_calls)
         self.time_window: float = float(time_window)
         self.tokens: float = self.capacity
         self.last_update: float = time.monotonic()
         self._lock = threading.Lock()
-
-    def _is_valid_time_window(self) -> bool:
-        """Check if time window is valid."""
-        if not isinstance(self.time_window, (int, float)):
-            return False  # type: ignore[unreachable]
-        return math.isfinite(self.time_window) and self.time_window > 0.0
-
-    def _is_valid_capacity(self) -> bool:
-        """Check if capacity is valid."""
-        if not isinstance(self.capacity, (int, float)):
-            return False  # type: ignore[unreachable]
-        return math.isfinite(self.capacity) and self.capacity > 0.0
-
-    def _is_valid_bucket_state(self) -> bool:
-        """Check if the bucket's time window and capacity are in a valid state."""
-        return self._is_valid_time_window() and self._is_valid_capacity()
-
-    def _calculate_new_tokens(self, elapsed: float) -> float | None:
-        """Calculate new tokens based on elapsed time."""
-        try:
-            new_tokens = elapsed * (self.capacity / self.time_window)
-            return new_tokens if math.isfinite(new_tokens) else None
-        except Exception:
-            return None
-
-    def _validate_token_types(self, new_tokens: float) -> bool:
-        """Validate the types of tokens."""
-        if not isinstance(self.tokens, (int, float)):
-            self.tokens = self.capacity  # type: ignore[unreachable]
-            return False
-        return isinstance(new_tokens, (int, float))
-
-    def _update_tokens_value(self, new_tokens: float) -> bool:
-        """Update tokens value safely."""
-        try:
-            self.tokens += new_tokens
-            if not math.isfinite(self.tokens):
-                self.tokens = self.capacity
-                return False
-            self.tokens = min(self.tokens, self.capacity)
-            return True
-        except Exception:
-            self.tokens = self.capacity
-            return False
-
-    def _apply_new_tokens(self, new_tokens: float) -> bool:
-        """Apply new tokens to the bucket."""
-        if not self._validate_token_types(new_tokens):
-            return False
-        return self._update_tokens_value(new_tokens)
-
-    def _calculate_elapsed(self, now: float) -> float | None:
-        """Calculate the elapsed time since the last update."""
-        if not isinstance(self.last_update, (int, float)):
-            return None  # type: ignore[unreachable]
-        try:
-            raw_elapsed = now - self.last_update
-            if not math.isfinite(raw_elapsed):
-                return None
-            return max(0.0, raw_elapsed)
-        except Exception:
-            return None
-
-    def _calculate_tokens_to_add(self, elapsed: float) -> float | None:
-        """Calculate new tokens based on elapsed time and valid state."""
-        # Prevent state corruption or infinite elapsed time
-        if not self._is_valid_bucket_state():
-            return None
-
-        return self._calculate_new_tokens(elapsed)
-
-    def _add_tokens(self, now: float) -> bool:
-        """Calculate and add new tokens to the bucket based on elapsed time.
-
-        Args:
-            now: Current monotonic time.
-
-        Returns:
-            True if token update succeeds, False if state corruption is detected.
-
-        """
-        elapsed = self._calculate_elapsed(now)
-        if elapsed is None:
-            return False
-
-        new_tokens = self._calculate_tokens_to_add(elapsed)
-        if new_tokens is None:
-            return False
-
-        # Always advance time even if apply fails, to prevent starvation
-        apply_success = self._apply_new_tokens(new_tokens)
-        self.last_update = now
-        return apply_success
-
-    def _check_tokens_validity(self) -> bool:
-        """Check tokens validity."""
-        if not isinstance(self.tokens, (int, float)):
-            return False  # type: ignore[unreachable]
-        if not math.isfinite(self.tokens):
-            self.tokens = self.capacity
-            return False
-        return True
-
-    def _try_consume(self, tokens: float) -> bool:
-        """Attempt to consume the tokens from the bucket if available."""
-        try:
-            if not self._check_tokens_validity():
-                return False
-            if self.tokens >= tokens:
-                self.tokens -= tokens
-                return True
-            return False
-        except Exception:
-            self.tokens = self.capacity
-            return False
-
-    def _get_current_time(self) -> float | None:
-        """Get current monotonic time safely."""
-        try:
-            return time.monotonic()
-        except Exception:
-            return None
-
-    def _validate_and_add_tokens(self, now: float | None) -> bool:
-        """Validate time and add tokens.
-
-        Returns True if tokens were added successfully, False otherwise.
-        """
-        if now is None:
-            return False
-        if not isinstance(now, (int, float)):
-            return False  # type: ignore[unreachable]
-        if not math.isfinite(now):
-            # If not finite, we can't add tokens, but we shouldn't fail
-            # the consumption if there are already tokens.
-            return True
-        return self._add_tokens(now)
-
-    def _process_consumption(self, tokens: float) -> bool:
-        """Process token consumption inside the lock."""
-        now = self._get_current_time()
-
-        # Prevent time corruption from poisoning the bucket state.
-        # Only try to add tokens if time is finite.
-        if not self._validate_and_add_tokens(now):
-            return False
-
-        return self._try_consume(tokens)
-
-    def _is_valid_token_amount(self, tokens: float) -> bool:
-        """Check if requested token amount is valid."""
-        if not isinstance(tokens, (int, float)):
-            return False  # type: ignore[unreachable]
-        return math.isfinite(tokens)
-
-    def _acquire_lock_safe(self) -> bool:
-        """Safely acquire lock."""
-        try:
-            return self._lock.acquire(timeout=0.1)
-        except Exception:
-            return False
 
     def consume(self, tokens: float = 1.0) -> bool:
         """Try to consume tokens.
@@ -248,18 +73,23 @@ class RateLimiter:
             True if tokens were consumed (allow), False otherwise (limit exceeded).
 
         """
-        if not self._is_valid_token_amount(tokens):
+        if not math.isfinite(tokens):
             return False
         if tokens <= 0:
             return True
 
-        if not self._acquire_lock_safe():
+        with self._lock:
+            now = time.monotonic()
+            elapsed = max(0.0, now - self.last_update)
+            self.tokens = min(
+                self.capacity,
+                self.tokens + elapsed * (self.capacity / self.time_window),
+            )
+            self.last_update = now
+            if self.tokens >= tokens:
+                self.tokens -= tokens
+                return True
             return False
-        try:
-            return self._process_consumption(tokens)
-        finally:
-            with contextlib.suppress(RuntimeError):
-                self._lock.release()
 
 
 class RateLimitDecorator(Protocol):
@@ -287,10 +117,7 @@ def _async_rate_limit_wrapper(
         *args: P.args,
         **kwargs: P.kwargs,
     ) -> Result[T, RateLimitError]:
-        try:
-            if not limiter.consume():
-                return Err(RateLimitError())
-        except Exception:
+        if not limiter.consume():
             return Err(RateLimitError())
         return Ok(await func_coro(*args, **kwargs))
 
@@ -303,10 +130,7 @@ def _sync_rate_limit_wrapper(
 ) -> Callable[P, Result[T, RateLimitError]]:
     @functools.wraps(func_sync)
     def wrapper(*args: P.args, **kwargs: P.kwargs) -> Result[T, RateLimitError]:
-        try:
-            if not limiter.consume():
-                return Err(RateLimitError())
-        except Exception:
+        if not limiter.consume():
             return Err(RateLimitError())
         return Ok(func_sync(*args, **kwargs))
 
