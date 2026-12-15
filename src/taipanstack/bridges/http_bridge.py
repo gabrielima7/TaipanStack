@@ -14,6 +14,7 @@ import logging
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextvars import ContextVar
 from typing import TYPE_CHECKING, TypeAlias, cast
+from urllib.parse import urlsplit, urlunsplit
 
 from typing_extensions import TypedDict, Unpack
 
@@ -27,7 +28,7 @@ from taipanstack.resilience.circuit_breaker import (
     CircuitBreakerError,
 )
 from taipanstack.resilience.retry import RetryConfig, calculate_delay
-from taipanstack.security.guards import SecurityError, guard_ssrf
+from taipanstack.security.guards import SecurityError, resolve_safe_ip
 
 logger = logging.getLogger("taipanstack.bridges.http")
 
@@ -136,7 +137,9 @@ def _make_ssrf_redirect_hook(
         target = _redirect_target(response)
         if target is None:
             return
-        check = _check_ssrf(target, ssrf_protection)
+        # shortcut: redirect target IP is validated async, but httpx re-resolves;
+        # use custom transport if untrusted redirects can rebind DNS.
+        check = await _check_ssrf_async(target, ssrf_protection)
         if isinstance(check, Err):
             raise check.err_value
 
@@ -163,24 +166,69 @@ def _check_circuit_breaker(
     return None
 
 
-def _check_ssrf(url: str, ssrf_protection: bool) -> Result[None, Exception]:
-    """Validate URL against SSRF if protection is enabled.
-
-    Args:
-        url: The URL to validate.
-        ssrf_protection: Whether SSRF protection is enabled.
-
-    Returns:
-        ``Ok(None)`` if valid or protection disabled, ``Err(Exception)`` otherwise.
-
-    """
+async def _check_ssrf_async(
+    url: str,
+    ssrf_protection: bool,
+) -> Result[str | None, Exception]:
+    """Validate URL against SSRF off the event loop and return the pinned IP."""
     if not ssrf_protection:
         return Ok(None)
 
-    ssrf_result = guard_ssrf(url)
+    ssrf_result = await asyncio.to_thread(resolve_safe_ip, url)
     if isinstance(ssrf_result, Err):
         return Err(ssrf_result.err_value)
-    return Ok(None)
+    return Ok(ssrf_result.ok_value[1])
+
+
+def _pin_url_to_ip(
+    url: str,
+    safe_ip: str | None,
+    kwargs: dict[str, object],
+) -> tuple[str, dict[str, object]]:
+    """Rewrite URL host to the validated IP and preserve Host/SNI."""
+    if safe_ip is None:
+        return url, kwargs
+
+    parts = urlsplit(url)
+    hostname = parts.hostname
+    if not hostname or hostname == safe_ip:
+        return url, kwargs
+
+    ip_host = f"[{safe_ip}]" if ":" in safe_ip else safe_ip
+    auth = ""
+    if parts.username is not None:
+        auth = (
+            f"{parts.username}:{parts.password}@"
+            if parts.password is not None
+            else f"{parts.username}@"
+        )
+    port_suffix = f":{parts.port}" if parts.port is not None else ""
+    pinned_url = urlunsplit(
+        (
+            parts.scheme,
+            f"{auth}{ip_host}{port_suffix}",
+            parts.path,
+            parts.query,
+            parts.fragment,
+        )
+    )
+
+    updated = dict(kwargs)
+    raw_headers = updated.get("headers")
+    headers: dict[str, str] = dict(raw_headers) if isinstance(raw_headers, dict) else {}
+    if not any(k.lower() == "host" for k in headers):
+        headers["Host"] = f"{hostname}{port_suffix}"
+    updated["headers"] = headers
+
+    if parts.scheme.lower() == "https":
+        raw_ext = updated.get("extensions")
+        extensions: dict[str, object] = (
+            dict(raw_ext) if isinstance(raw_ext, dict) else {}
+        )
+        extensions.setdefault("sni_hostname", hostname.encode("ascii"))
+        updated["extensions"] = extensions
+
+    return pinned_url, updated
 
 
 def _should_retry_status(
@@ -324,13 +372,13 @@ async def _execute_with_retries(
     return Err(last_error)
 
 
-def _check_preconditions(
+async def _check_preconditions_async(
     url: str,
     ssrf_protection: bool,
     circuit_breaker: CircuitBreaker | None,
-) -> Err[Exception] | None:
-    """Check SSRF and circuit breaker preconditions."""
-    ssrf_check = _check_ssrf(url, ssrf_protection)
+) -> Result[str | None, Exception]:
+    """Check SSRF (async) and circuit breaker preconditions, returning pinned IP."""
+    ssrf_check = await _check_ssrf_async(url, ssrf_protection)
     if isinstance(ssrf_check, Err):
         return ssrf_check
 
@@ -339,7 +387,7 @@ def _check_preconditions(
         if cb_err is not None:
             return Err(cb_err)
 
-    return None
+    return ssrf_check
 
 
 async def safe_request(
@@ -377,12 +425,18 @@ async def safe_request(
             ),
         )
 
-    precondition_err = _check_preconditions(url, ssrf_protection, circuit_breaker)
-    if precondition_err is not None:
-        return precondition_err
+    precondition = await _check_preconditions_async(
+        url, ssrf_protection, circuit_breaker
+    )
+    if isinstance(precondition, Err):
+        return precondition
+
+    pinned_url, pinned_kwargs = _pin_url_to_ip(
+        url, precondition.ok_value, cast(dict[str, object], kwargs)
+    )
 
     async def _do_request() -> httpx.Response:
-        follow_redirects = bool(kwargs.get("follow_redirects", False))
+        follow_redirects = bool(pinned_kwargs.get("follow_redirects", False))
         hook = _make_ssrf_redirect_hook(ssrf_protection, lambda: follow_redirects)
         async with httpx.AsyncClient(  # nosemgrep
             timeout=timeout,
@@ -392,7 +446,7 @@ async def safe_request(
                 Callable[..., Awaitable[httpx.Response]],
                 client.request,
             )
-            response = await request_func(method, url, **kwargs)
+            response = await request_func(method, pinned_url, **pinned_kwargs)
             return response
 
     return await _execute_with_retries(
@@ -517,15 +571,21 @@ class SafeHttpClient:
         else:
             target_url = url
 
-        precondition_err = _check_preconditions(
+        precondition = await _check_preconditions_async(
             target_url, self._ssrf_protection, self._circuit_breaker
         )
-        if precondition_err is not None:
-            return precondition_err
+        if isinstance(precondition, Err):
+            return precondition
+
+        pinned_url, pinned_kwargs = _pin_url_to_ip(
+            target_url if precondition.ok_value is not None else url,
+            precondition.ok_value,
+            cast(dict[str, object], kwargs),
+        )
 
         # Per-request kwarg wins; otherwise the client's own default.
         follow_redirects = bool(
-            kwargs.get("follow_redirects", self._client.follow_redirects)
+            pinned_kwargs.get("follow_redirects", self._client.follow_redirects)
         )
 
         async def _do_request() -> httpx.Response:
@@ -535,7 +595,7 @@ class SafeHttpClient:
                 Callable[..., Awaitable[httpx.Response]],
                 client.request,
             )
-            response = await request_func(method, url, **kwargs)
+            response = await request_func(method, pinned_url, **pinned_kwargs)
             return response
 
         token = _FOLLOW_REDIRECTS_CTX.set(follow_redirects)
