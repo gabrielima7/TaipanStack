@@ -32,9 +32,11 @@ def _validate_encode_payload(payload: object) -> None:
         raise TypeError("Payload must be a dictionary")
 
 
-def _validate_encode_secret(secret_key: object) -> None:
-    if not isinstance(secret_key, str):
-        raise TypeError("Secret must be a string")
+def _validate_jwt_secret(secret_key: object) -> None:
+    if not isinstance(secret_key, (str, bytes)):
+        raise TypeError("Secret must be a string or bytes")
+    if not secret_key:
+        raise ValueError("Secret cannot be empty")
 
 
 def _check_string_type_and_length(alg: object) -> str:
@@ -63,7 +65,7 @@ def _validate_encode_algorithm(algorithm: object) -> None:
 @safe_from(Exception)
 def encode_jwt(
     payload: JWTPayload,
-    secret_key: str,
+    secret_key: str | bytes,
     algorithm: str = "HS256",
 ) -> str:
     """Encode a payload into a JWT securely.
@@ -84,7 +86,7 @@ def encode_jwt(
 
     """
     _validate_encode_payload(payload)
-    _validate_encode_secret(secret_key)
+    _validate_jwt_secret(secret_key)
     _validate_encode_algorithm(algorithm)
 
     return jwt.encode(payload, secret_key, algorithm=algorithm)  # nosem
@@ -101,6 +103,9 @@ def _check_jwt_algorithms_type_and_length(algorithms: list[str]) -> list[str]:
     """Validate that the algorithms are a list of strings of valid length."""
     if not isinstance(algorithms, list):
         raise TypeError("Algorithms must be a list of strings")
+
+    if not algorithms:
+        raise ValueError("Algorithms list cannot be empty")
 
     if len(algorithms) > MAX_JWT_ALGORITHMS:
         raise ValueError("Too many algorithms provided")
@@ -152,7 +157,7 @@ def _validate_jwt_audience(audience: str | Iterable[str]) -> None:
 @safe_from(Exception)
 def decode_jwt(
     token: str,
-    secret_key: str,
+    secret_key: str | bytes,
     algorithms: list[str],
     audience: str | Iterable[str],
 ) -> JWTPayload:
@@ -178,8 +183,7 @@ def decode_jwt(
     if not isinstance(token, str):
         raise TypeError("Token must be a string")
 
-    if not isinstance(secret_key, str):
-        raise TypeError("Secret must be a string")
+    _validate_jwt_secret(secret_key)
 
     _validate_jwt_algorithms(algorithms)
     _validate_jwt_audience(audience)

@@ -448,3 +448,26 @@ def test_security_ssrf_ipv4_mapped_ipv6_follows_underlying_ipv4() -> None:
         result = guard_ssrf("https://mapped-loopback.example.com/")
     assert result.is_err()
     assert isinstance(cast(Err, result).err_value, SecurityError)
+
+
+def test_resolve_safe_ip_prefers_ipv4_when_dual_stack() -> None:
+    """Dual-stack DNS results prefer IPv4 to avoid breaking IPv4-only hosts."""
+    from taipanstack.security.guards import resolve_safe_ip
+
+    dual_stack = [
+        (
+            socket.AF_INET6,
+            socket.SOCK_STREAM,
+            0,
+            "",
+            ("2606:2800:220:1:248:1893:25c8:1946", 0, 0, 0),
+        ),
+        (socket.AF_INET, socket.SOCK_STREAM, 0, "", ("93.184.216.34", 0)),
+    ]
+    with patch(
+        "taipanstack.security.guards.socket.getaddrinfo",
+        return_value=dual_stack,
+    ):
+        res = resolve_safe_ip("https://example.com/")
+    assert res.is_ok()
+    assert res.ok_value == ("https://example.com/", "93.184.216.34")

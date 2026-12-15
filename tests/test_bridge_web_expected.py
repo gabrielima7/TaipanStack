@@ -98,10 +98,16 @@ class TestResultToResponse:
         assert resp["data"] == {"id": 1}
 
     def test_bridge_web_err_value(self) -> None:
-        """Err result produces status 500 and error string."""
+        """Err value redacts internal details by default and exposes them when opted in."""
         resp = result_to_response(Err(ValueError("bad")))
         assert resp["status"] == 500
-        assert "bad" in resp["error"]
+        assert resp["error"] == "Internal server error"
+
+        resp_debug = result_to_response(
+            Err(ValueError("bad")), include_error_details=True
+        )
+        assert resp_debug["status"] == 500
+        assert "bad" in resp_debug["error"]
 
     def test_bridge_web_custom_status_codes(self) -> None:
         """Custom status codes are respected."""
@@ -384,3 +390,35 @@ class TestWebBridgeRegressions:
         assert capture.headers.get("retry-after") == "1"
         body = json.loads(capture.body)
         assert body["retry_after"] == 1
+
+
+@pytest.mark.asyncio
+async def test_bridge_web_security_headers_do_not_duplicate_existing() -> None:
+    """Middleware does not duplicate security headers already set by the app."""
+    from taipanstack.bridges.web_bridge import TaipanMiddleware
+
+    async def app(scope, receive, send) -> None:
+        await send(
+            {
+                "type": "http.response.start",
+                "status": 200,
+                "headers": [
+                    (b"Content-Security-Policy", b"default-src https:"),
+                    (b"x-frame-options", b"SAMEORIGIN"),
+                ],
+            }
+        )
+        await send({"type": "http.response.body", "body": b"ok"})
+
+    sent = []
+
+    async def capture(msg) -> None:
+        sent.append(msg)
+
+    mw = TaipanMiddleware(app, security_headers=True)
+    await mw({"type": "http"}, AsyncMock(), capture)
+    headers = sent[0]["headers"]
+    csp_headers = [v for k, v in headers if k.lower() == b"content-security-policy"]
+    xfo_headers = [v for k, v in headers if k.lower() == b"x-frame-options"]
+    assert csp_headers == [b"default-src https:"]
+    assert xfo_headers == [b"SAMEORIGIN"]

@@ -295,3 +295,68 @@ def test_utils_cache_update_existing_key_does_not_evict_other_key() -> None:
     assert len(cache) == 2
     assert ("k1",) in cache
     assert cache[("k2",)][1] == 20
+
+
+def test_utils_cache_rejects_zero_ttl() -> None:
+    """ttl=0 is rejected to avoid storing immediately-expired entries."""
+    with pytest.raises(ValueError, match="ttl must be a finite positive number"):
+        cached(ttl=0)
+
+
+def test_utils_cache_qualname_prevents_method_collision() -> None:
+    """Two methods with the same __name__ sharing a decorator do not collide."""
+    shared = cached(ttl=10.0)
+
+    class ServiceA:
+        @staticmethod
+        @shared
+        def fetch(item_id: int) -> Result[str, Exception]:
+            return Ok(f"A:{item_id}")
+
+    class ServiceB:
+        @staticmethod
+        @shared
+        def fetch(item_id: int) -> Result[str, Exception]:
+            return Ok(f"B:{item_id}")
+
+    assert ServiceA.fetch(1) == Ok("A:1")
+    assert ServiceB.fetch(1) == Ok("B:1")
+
+
+def test_utils_cache_sync_stampede_prevention() -> None:
+    """Concurrent threads hitting a cold key only invoke the function once."""
+    import threading
+
+    calls = 0
+
+    @cached(ttl=10.0)
+    def slow_compute(x: int) -> Result[int, Exception]:
+        nonlocal calls
+        calls += 1
+        time.sleep(0.05)
+        return Ok(x * 2)
+
+    results: list[Result[int, Exception]] = []
+
+    def worker() -> None:
+        results.append(slow_compute(21))
+
+    threads = [threading.Thread(target=worker) for _ in range(5)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    assert calls == 1
+    assert all(r == Ok(42) for r in results)
+
+
+def test_utils_cache_func_qualname_fallback() -> None:
+    """Fallback to __name__ or 'unknown' when __qualname__ is missing."""
+    from taipanstack.utils.cache import _get_func_qualname
+
+    class NamedOnly:
+        __name__ = "custom_fn"
+
+    assert _get_func_qualname(NamedOnly()) == "custom_fn"
+    assert _get_func_qualname(object()) == "unknown"

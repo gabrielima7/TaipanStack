@@ -748,8 +748,8 @@ def _is_ip_safe(raw_ip: str) -> bool:
     return _is_ip_address_safe(addr)
 
 
-def _check_ip_safety(hostname: str) -> Result[None, SecurityError]:
-    """Resolve hostname to IP addresses and check for SSRF risk."""
+def _check_ip_safety(hostname: str) -> Result[str, SecurityError]:
+    """Resolve hostname to IP addresses, verify safety, and return the first safe IP."""
     try:
         addr_infos = socket.getaddrinfo(hostname, None)
     except (socket.gaierror, UnicodeError):
@@ -778,7 +778,29 @@ def _check_ip_safety(hostname: str) -> Result[None, SecurityError]:
                 ),
             )
 
-    return Ok(None)
+    selected_ip = str(addr_infos[0][4][0])
+    for addr_info in addr_infos:
+        if addr_info[0] == socket.AF_INET:
+            selected_ip = str(addr_info[4][0])
+            break
+    return Ok(selected_ip)
+
+
+def resolve_safe_ip(
+    url: str,
+    *,
+    allowed_schemes: frozenset[str] = _ALLOWED_SSRF_SCHEMES,
+) -> Result[tuple[str, str], SecurityError]:
+    """Validate a URL against SSRF and return ``Ok((url, safe_ip))``."""
+    val_res = _validate_ssrf_url(url, allowed_schemes)
+    if not isinstance(val_res, Ok):
+        return val_res
+
+    ip_res = _check_ip_safety(val_res.ok_value)
+    if not isinstance(ip_res, Ok):
+        return ip_res
+
+    return Ok((url, ip_res.ok_value))
 
 
 def guard_ssrf(
@@ -811,14 +833,7 @@ def guard_ssrf(
         Err(SecurityError('[ssrf] ...))
 
     """
-    # 1. Validate format and scheme
-    val_res = _validate_ssrf_url(url, allowed_schemes)
-    if not isinstance(val_res, Ok):
-        return val_res
-
-    # 2. Check IP safety
-    ip_res = _check_ip_safety(val_res.ok_value)
-    if not isinstance(ip_res, Ok):
-        return ip_res
-
-    return Ok(url)
+    res = resolve_safe_ip(url, allowed_schemes=allowed_schemes)
+    if not isinstance(res, Ok):
+        return res
+    return Ok(res.ok_value[0])

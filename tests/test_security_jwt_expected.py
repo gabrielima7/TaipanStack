@@ -243,3 +243,33 @@ def test_security_jwt_decode_frozenset_audience() -> None:
     )
     assert bad_res.is_err()
     assert isinstance(bad_res.err_value, TypeError)
+
+
+class TestJwtEdgeCases:
+    """Tests for empty secret, bytes secret, and empty algorithms."""
+
+    def test_security_jwt_rejects_empty_secret(self) -> None:
+        res_enc = encode_jwt({"sub": "1"}, "")
+        assert res_enc.is_err()
+        assert isinstance(res_enc.err_value, ValueError)
+
+        res_dec = decode_jwt("a.b.c", "", algorithms=["HS256"], audience="app")
+        assert res_dec.is_err()
+        assert isinstance(res_dec.err_value, ValueError)
+
+    def test_security_jwt_accepts_bytes_secret(self) -> None:
+        import time
+
+        secret = b"super_secret_bytes_key_at_least_32_bytes_long"
+        payload = {"sub": "1", "aud": "app", "exp": int(time.time()) + 300}
+        enc = encode_jwt(payload, secret)
+        assert enc.is_ok()
+        dec = decode_jwt(enc.unwrap(), secret, algorithms=["HS256"], audience="app")
+        assert dec.is_ok()
+        assert dec.unwrap()["sub"] == "1"
+
+    def test_security_jwt_rejects_empty_algorithms(self) -> None:
+        secret = "super_secret_key_that_is_at_least_32_bytes_long"
+        res = decode_jwt("a.b.c", secret, algorithms=[], audience="app")
+        assert res.is_err()
+        assert isinstance(res.err_value, ValueError)

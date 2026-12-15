@@ -56,7 +56,7 @@ class TestResilientDatabase:
         try:
             with patch.object(db_mod, "_HAS_SQLALCHEMY", True):
                 db = ResilientDatabase(engine=MagicMock())
-                result = await db.execute("SELECT 1")
+                result = await db.execute("SELECT 1", commit=False)
 
             assert isinstance(result, Ok)
         finally:
@@ -99,7 +99,7 @@ class TestResilientDatabase:
                         max_attempts=2, initial_delay=0.01, max_delay=0.02, jitter=False
                     ),
                 )
-                result = await db.execute("SELECT 1")
+                result = await db.execute("SELECT 1", commit=False)
 
             assert isinstance(result, Ok)
         finally:
@@ -140,7 +140,7 @@ class TestResilientDatabase:
                     engine=MagicMock(),
                     retry_config=RetryConfig(max_attempts=0, jitter=False),
                 )
-                result = await db.execute("SELECT 1")
+                result = await db.execute("SELECT 1", commit=False)
 
             assert isinstance(result, Err)
             assert isinstance(result.err_value, RuntimeError)
@@ -257,6 +257,7 @@ def test_bridge_db_success_coverage():
 
     # Fake successful import
     sys.modules["sqlalchemy"] = MagicMock()
+    sys.modules["sqlalchemy.exc"] = MagicMock(OperationalError=RuntimeError)
     sys.modules["sqlalchemy.ext"] = MagicMock()
     sys.modules["sqlalchemy.ext.asyncio"] = MagicMock()
 
@@ -273,6 +274,7 @@ def test_bridge_db_success_coverage():
     finally:
         # Cleanup
         sys.modules.pop("sqlalchemy", None)
+        sys.modules.pop("sqlalchemy.exc", None)
         sys.modules.pop("sqlalchemy.ext", None)
         sys.modules.pop("sqlalchemy.ext.asyncio", None)
         sys.modules.pop("redis", None)
@@ -398,8 +400,9 @@ async def test_bridge_db_retry_aborts_when_circuit_breaker_opens() -> None:
             retry_config=RetryConfig(
                 max_attempts=3, initial_delay=0.0, max_delay=0.0, jitter=False
             ),
+            retryable_exceptions=(RuntimeError,),
         )
-        result = await db.execute(MagicMock())
+        result = await db.execute(MagicMock(), commit=False)
 
     assert isinstance(result, Err)
     assert isinstance(result.err_value, CircuitBreakerError)
@@ -447,10 +450,152 @@ async def test_bridge_db_retry_allows_half_open_probe_after_cooldown() -> None:
             retry_config=RetryConfig(
                 max_attempts=2, initial_delay=0.0, max_delay=0.0, jitter=False
             ),
+            retryable_exceptions=(RuntimeError,),
         )
-        result = await db.execute(MagicMock())
+        result = await db.execute(MagicMock(), commit=False)
 
     assert isinstance(result, Ok)
     assert result.ok_value == "rows"
     assert calls == 2
     assert cb.state is CircuitState.CLOSED
+
+
+@pytest.mark.asyncio
+async def test_bridge_db_no_retry_on_commit_without_idempotent() -> None:
+    """Non-idempotent writes (commit=True) are not retried automatically."""
+    mock_session = _setup_sqlalchemy_mock()
+    calls = 0
+
+    async def fail_once(*a: object, **kw: object) -> MagicMock:
+        nonlocal calls
+        calls += 1
+        raise ConnectionError("post-commit drop")
+
+    mock_session.execute = fail_once
+    try:
+        with patch.object(db_mod, "_HAS_SQLALCHEMY", True):
+            db = ResilientDatabase(
+                engine=MagicMock(),
+                retry_config=RetryConfig(
+                    max_attempts=3, initial_delay=0.0, max_delay=0.0, jitter=False
+                ),
+            )
+            result = await db.execute("INSERT INTO t VALUES (1)", commit=True)
+        assert isinstance(result, Err)
+        assert calls == 1
+    finally:
+        _teardown_sqlalchemy_mock()
+
+
+@pytest.mark.asyncio
+async def test_bridge_db_retries_commit_when_idempotent_true() -> None:
+    """Idempotent writes (commit=True, idempotent=True) retry on transient errors."""
+    mock_session = _setup_sqlalchemy_mock()
+    calls = 0
+
+    async def fail_then_ok(*a: object, **kw: object) -> MagicMock:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise ConnectionError("transient")
+        return MagicMock()
+
+    mock_session.execute = fail_then_ok
+    try:
+        with patch.object(db_mod, "_HAS_SQLALCHEMY", True):
+            db = ResilientDatabase(
+                engine=MagicMock(),
+                retry_config=RetryConfig(
+                    max_attempts=2, initial_delay=0.0, max_delay=0.0, jitter=False
+                ),
+            )
+            result = await db.execute(
+                "INSERT INTO t VALUES (1) ON CONFLICT DO NOTHING",
+                commit=True,
+                idempotent=True,
+            )
+        assert isinstance(result, Ok)
+        assert calls == 2
+    finally:
+        _teardown_sqlalchemy_mock()
+
+
+@pytest.mark.asyncio
+async def test_bridge_db_does_not_retry_non_retryable_exception() -> None:
+    """Deterministic errors like ValueError are never retried even when commit=False."""
+    mock_session = _setup_sqlalchemy_mock()
+    calls = 0
+
+    async def bad_query(*a: object, **kw: object) -> MagicMock:
+        nonlocal calls
+        calls += 1
+        raise ValueError("syntax error")
+
+    mock_session.execute = bad_query
+    try:
+        with patch.object(db_mod, "_HAS_SQLALCHEMY", True):
+            db = ResilientDatabase(
+                engine=MagicMock(),
+                retry_config=RetryConfig(
+                    max_attempts=3, initial_delay=0.0, max_delay=0.0, jitter=False
+                ),
+            )
+            result = await db.execute("SELECT 1", commit=False)
+        assert isinstance(result, Err)
+        assert calls == 1
+    finally:
+        _teardown_sqlalchemy_mock()
+
+
+@pytest.mark.asyncio
+async def test_bridge_db_retries_sqlalchemy_operational_error_and_allows_custom_exceptions() -> (
+    None
+):
+    """Default retryable_exceptions retries OperationalError and respects custom tuple."""
+
+    class _FakeOperationalError(Exception):
+        pass
+
+    mock_session = _setup_sqlalchemy_mock()
+    attempts = 0
+
+    async def flaky_execute(*args: object, **kwargs: object) -> str:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise _FakeOperationalError("lost connection")
+        return "ok"
+
+    mock_session.execute = flaky_execute
+    try:
+        with (
+            patch.object(db_mod, "_HAS_SQLALCHEMY", True),
+            patch.object(
+                db_mod,
+                "_DEFAULT_DB_RETRYABLE_EXCEPTIONS",
+                (ConnectionError, TimeoutError, _FakeOperationalError),
+            ),
+        ):
+            db = ResilientDatabase(
+                engine=MagicMock(),
+                retry_config=RetryConfig(
+                    max_attempts=2, initial_delay=0.0, max_delay=0.0, jitter=False
+                ),
+            )
+            res = await db.execute("SELECT 1", commit=False)
+            assert isinstance(res, Ok)
+            assert attempts == 2
+
+            custom_db = ResilientDatabase(
+                engine=MagicMock(),
+                retry_config=RetryConfig(
+                    max_attempts=2, initial_delay=0.0, max_delay=0.0, jitter=False
+                ),
+                retryable_exceptions=(RuntimeError,),
+            )
+            mock_session.execute = AsyncMock(side_effect=ConnectionError("ignored"))
+            res2 = await custom_db.execute("SELECT 1", commit=False)
+            assert isinstance(res2, Err)
+            assert mock_session.execute.await_count == 1
+    finally:
+        _teardown_sqlalchemy_mock()

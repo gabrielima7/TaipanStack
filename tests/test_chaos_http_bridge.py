@@ -87,7 +87,10 @@ def test_chaos_http_bridge_fuzz_http_bridge_malformed_inputs(
     async def run_test():
         with (
             patch("taipanstack.bridges.http_bridge._HAS_HTTPX", True),
-            patch("taipanstack.bridges.http_bridge._check_ssrf", return_value=Ok(None)),
+            patch(
+                "taipanstack.bridges.http_bridge._check_ssrf_async",
+                new=AsyncMock(return_value=Ok(None)),
+            ),
             patch("taipanstack.bridges.http_bridge.httpx") as mock_httpx,
         ):
             mock_client = AsyncMock()
