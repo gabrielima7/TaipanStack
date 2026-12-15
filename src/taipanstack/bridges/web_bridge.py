@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import logging
 import math
+from collections import OrderedDict
 from collections.abc import Awaitable, Callable, MutableMapping
 from dataclasses import dataclass
 from typing import Literal, TypeAlias, TypeVar
@@ -148,6 +149,14 @@ async def _send_json_response(
     )
 
 
+def _default_client_key(scope: Scope) -> str:
+    """Extract client IP address from an ASGI scope."""
+    client = scope.get("client")
+    if isinstance(client, (tuple, list)) and client and isinstance(client[0], str):
+        return client[0]
+    return "unknown"
+
+
 class TaipanMiddleware:
     """ASGI middleware providing rate limiting and security headers.
 
@@ -174,20 +183,76 @@ class TaipanMiddleware:
         rate_limiter: RateLimiter | None = None,
         security_headers: bool = True,
         headers_config: SecurityHeadersConfig | None = None,
+        per_client: bool = True,
+        key_func: Callable[[Scope], str] | None = None,
+        max_rate_limit_keys: int = 10_000,
     ) -> None:
         """Initialize the middleware.
 
         Args:
             app: ASGI application to wrap.
-            rate_limiter: Optional rate limiter.
+            rate_limiter: Optional rate limiter template or shared instance.
             security_headers: Inject security headers.
             headers_config: Custom headers config.
+            per_client: Isolate rate-limit buckets per client key (default True).
+            key_func: Extracts a client key from ASGI scope (defaults to client IP).
+            max_rate_limit_keys: Max tracked client buckets before LRU eviction.
 
         """
+        if max_rate_limit_keys < 1:
+            raise ValueError("max_rate_limit_keys must be >= 1")
         self._app = app
         self._rate_limiter = rate_limiter
         self._security_headers = security_headers
         self._headers_config = headers_config or SecurityHeadersConfig()
+        self._key_func = key_func or _default_client_key
+        self._max_rate_limit_keys = max_rate_limit_keys
+        params = self._extract_limiter_params(rate_limiter)
+        self._retry_after = (
+            max(1, math.ceil(params[1] / params[0])) if params is not None else 1
+        )
+        self._per_client_params: tuple[int, float] | None = (
+            params if per_client and type(rate_limiter) is RateLimiter else None
+        )
+        # shortcut: in-memory LRU per-client buckets;
+        # multi-worker deploys need a shared store (e.g. Redis)
+        self._client_limiters: OrderedDict[str, RateLimiter] = OrderedDict()
+
+    @staticmethod
+    def _extract_limiter_params(
+        rate_limiter: RateLimiter | None,
+    ) -> tuple[int, float] | None:
+        """Return (capacity, time_window) if rate_limiter has finite params."""
+        time_window: object = getattr(rate_limiter, "time_window", None)
+        capacity: object = getattr(rate_limiter, "capacity", None)
+        if (
+            isinstance(time_window, (int, float))
+            and isinstance(capacity, (int, float))
+            and capacity >= 1
+            and time_window > 0
+            and math.isfinite(time_window)
+            and math.isfinite(capacity)
+        ):
+            return int(capacity), float(time_window)
+        return None
+
+    def _resolve_limiter(self, scope: Scope) -> RateLimiter | None:
+        """Resolve the global or per-client rate limiter for a request."""
+        if self._per_client_params is None:
+            return self._rate_limiter
+
+        key = self._key_func(scope)
+        limiter = self._client_limiters.get(key)
+        if limiter is not None:
+            self._client_limiters.move_to_end(key)
+            return limiter
+
+        if len(self._client_limiters) >= self._max_rate_limit_keys:
+            self._client_limiters.popitem(last=False)
+        capacity, time_window = self._per_client_params
+        limiter = RateLimiter(max_calls=capacity, time_window=time_window)
+        self._client_limiters[key] = limiter
+        return limiter
 
     def _wrap_send_with_security_headers(self, send: Send) -> Send:
         """Wrap the send callable to inject security headers if enabled.
@@ -221,41 +286,31 @@ class TaipanMiddleware:
 
         return send_with_headers
 
-    async def _handle_rate_limit(self, send: Send) -> bool:
+    async def _handle_rate_limit(self, scope: Scope, send: Send) -> bool:
         """Apply rate limiting and send response if exceeded.
 
         Args:
+            scope: ASGI scope dict.
             send: ASGI send callable.
 
         Returns:
             True if rate limit was exceeded, False otherwise.
 
         """
-        if self._rate_limiter is None or self._rate_limiter.consume():
+        limiter = self._resolve_limiter(scope)
+        if limiter is None or limiter.consume():
             return False
 
         logger.warning("Rate limit exceeded for request")
-        time_window: object = getattr(self._rate_limiter, "time_window", None)
-        capacity: object = getattr(self._rate_limiter, "capacity", None)
-        if (
-            isinstance(time_window, (int, float))
-            and isinstance(capacity, (int, float))
-            and capacity > 0
-            and math.isfinite(time_window)
-            and math.isfinite(capacity)
-        ):
-            retry_after = max(1, math.ceil(time_window / capacity))
-        else:
-            retry_after = 1
         extra_headers: list[tuple[bytes, bytes]] = [
-            (b"retry-after", str(retry_after).encode()),
+            (b"retry-after", str(self._retry_after).encode()),
         ]
         if self._security_headers:
             extra_headers.extend(self._headers_config.to_headers())
         await _send_json_response(
             send,
             status=429,
-            body={"error": "Rate limit exceeded", "retry_after": retry_after},
+            body={"error": "Rate limit exceeded", "retry_after": self._retry_after},
             extra_headers=extra_headers,
         )
         return True
@@ -280,7 +335,7 @@ class TaipanMiddleware:
             return
 
         # Rate limiting
-        if await self._handle_rate_limit(send):
+        if await self._handle_rate_limit(scope, send):
             return
 
         # Wrap send to inject security headers

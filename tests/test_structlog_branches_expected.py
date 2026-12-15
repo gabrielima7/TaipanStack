@@ -107,10 +107,14 @@ class TestSubprocessTimeoutBranches:
         self,
     ) -> None:
         """Test run_safe_command with failing command."""
+        import sys
+
         from taipanstack.utils.subprocess import run_safe_command
 
+        py_cmd = Path(sys.executable).name
         result = run_safe_command(
-            ["python", "-c", "exit(42)"],
+            [py_cmd, "-c", "exit(42)"],
+            allowed_commands=[py_cmd],
         )
         assert not result.success
         assert result.returncode == 42

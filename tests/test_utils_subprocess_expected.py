@@ -77,9 +77,14 @@ class TestDefaultAllowedCommands:
         self,
     ) -> None:
         """Test that essential commands are in the whitelist."""
-        essential = ["python", "poetry", "git", "pytest", "mypy", "ruff"]
+        essential = ["git", "pytest", "mypy", "ruff", "echo", "ls", "pwd", "which"]
         for cmd in essential:
             assert cmd in DEFAULT_ALLOWED_COMMANDS
+
+    def test_utils_subprocess_excludes_dangerous_commands(self) -> None:
+        """Test that arbitrary-execution or destructive commands are not in defaults."""
+        for cmd in ("python", "python3", "pip", "poetry", "rm", "chmod", "mv", "cat"):
+            assert cmd not in DEFAULT_ALLOWED_COMMANDS
 
     def test_utils_subprocess_is_frozenset(self) -> None:
         """Test that it's immutable."""
@@ -98,7 +103,9 @@ class TestRunSafeCommand:
 
     def test_utils_subprocess_dry_run_mode(self) -> None:
         """Test dry-run mode doesn't execute command."""
-        result = run_safe_command(["rm", "-rf", "/"], dry_run=True)
+        result = run_safe_command(
+            ["rm", "-rf", "/"], dry_run=True, allowed_commands=["rm"]
+        )
         assert result.success is True
         assert "[DRY-RUN]" in result.stdout
         assert result.returncode == 0

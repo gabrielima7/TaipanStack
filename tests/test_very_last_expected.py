@@ -221,12 +221,16 @@ class TestSubprocessCheckCommand:
         self,
     ) -> None:
         """Test run_safe_command with check=True when command fails (L231)."""
+        import sys
+
         from taipanstack.utils.subprocess import run_safe_command
 
+        py_cmd = Path(sys.executable).name
         with pytest.raises(subprocess.CalledProcessError):
             run_safe_command(
-                ["python", "-c", "raise SystemExit(1)"],
+                [py_cmd, "-c", "raise SystemExit(1)"],
                 check=True,
+                allowed_commands=[py_cmd],
             )
 
 

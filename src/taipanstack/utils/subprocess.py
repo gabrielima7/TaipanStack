@@ -68,36 +68,19 @@ class SafeCommandResult:
 # Default allowed commands whitelist
 DEFAULT_ALLOWED_COMMANDS: frozenset[str] = frozenset(
     {
-        # Python/Poetry
-        "python",
-        "python3",
-        "pip",
-        "pip3",
-        "poetry",
-        "pipx",
         # Version control
         "git",
-        # Build tools
-        "make",
-        # Testing
+        # Testing & quality
         "pytest",
         "mypy",
         "ruff",
         "bandit",
         "safety",
         "semgrep",
-        "pre-commit",
-        # System
+        # Read-only system utilities
         "echo",
-        "cat",
         "ls",
         "pwd",
-        "mkdir",
-        "rm",
-        "cp",
-        "mv",
-        "touch",
-        "chmod",
         "which",
     },
 )
@@ -361,7 +344,7 @@ def run_safe_command(
         subprocess.CalledProcessError: If check=True and command fails.
 
     Example:
-        >>> result = run_safe_command(["poetry", "install"])
+        >>> result = run_safe_command(["git", "status"])
         >>> if result.success:
         ...     print("Installation complete!")
 

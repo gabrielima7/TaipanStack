@@ -209,6 +209,7 @@ class TestTaipanMiddleware:
             _make_dummy_app,
             rate_limiter=limiter,
             security_headers=True,
+            per_client=False,
         )
         # Drain the single token so next request is rate-limited
         limiter.consume()
@@ -360,6 +361,7 @@ class TestWebBridgeRegressions:
             _make_dummy_app,
             rate_limiter=limiter,
             security_headers=False,
+            per_client=False,
         )
         capture = _ResponseCapture()
 
@@ -422,3 +424,110 @@ async def test_bridge_web_security_headers_do_not_duplicate_existing() -> None:
     xfo_headers = [v for k, v in headers if k.lower() == b"x-frame-options"]
     assert csp_headers == [b"default-src https:"]
     assert xfo_headers == [b"SAMEORIGIN"]
+
+
+class TestPerClientRateLimiting:
+    """Tests for per-client LRU-bounded rate limiting in TaipanMiddleware."""
+
+    @pytest.mark.asyncio
+    async def test_bridge_web_per_client_isolation(self) -> None:
+        """Exhausting client A's bucket does not block client B."""
+        mw = TaipanMiddleware(
+            _make_dummy_app,
+            rate_limiter=RateLimiter(max_calls=1, time_window=60.0),
+            security_headers=False,
+        )
+        scope_a = {"type": "http", "client": ("10.0.0.1", 1234)}
+        scope_b = {"type": "http", "client": ("10.0.0.2", 5678)}
+
+        cap_a1 = _ResponseCapture()
+        await mw(scope_a, AsyncMock(), cap_a1)
+        assert cap_a1.status == 200
+
+        cap_a2 = _ResponseCapture()
+        await mw(scope_a, AsyncMock(), cap_a2)
+        assert cap_a2.status == 429
+
+        cap_b1 = _ResponseCapture()
+        await mw(scope_b, AsyncMock(), cap_b1)
+        assert cap_b1.status == 200
+
+    @pytest.mark.asyncio
+    async def test_bridge_web_per_client_lru_eviction(self) -> None:
+        """Oldest client bucket is evicted when max_rate_limit_keys is reached."""
+        mw = TaipanMiddleware(
+            _make_dummy_app,
+            rate_limiter=RateLimiter(max_calls=1, time_window=60.0),
+            security_headers=False,
+            max_rate_limit_keys=2,
+        )
+        scope_a = {"type": "http", "client": ("10.0.0.1", 1)}
+        scope_b = {"type": "http", "client": ("10.0.0.2", 2)}
+        scope_c = {"type": "http", "client": ("10.0.0.3", 3)}
+
+        await mw(scope_a, AsyncMock(), _ResponseCapture())
+        await mw(scope_b, AsyncMock(), _ResponseCapture())
+        # Touch A so B becomes least-recently-used (A still 429)
+        cap_a = _ResponseCapture()
+        await mw(scope_a, AsyncMock(), cap_a)
+        assert cap_a.status == 429
+
+        # C evicts B
+        cap_c = _ResponseCapture()
+        await mw(scope_c, AsyncMock(), cap_c)
+        assert cap_c.status == 200
+
+        # B gets a fresh bucket
+        cap_b = _ResponseCapture()
+        await mw(scope_b, AsyncMock(), cap_b)
+        assert cap_b.status == 200
+
+    @pytest.mark.asyncio
+    async def test_bridge_web_custom_key_func(self) -> None:
+        """Custom key_func overrides client IP extraction."""
+        mw = TaipanMiddleware(
+            _make_dummy_app,
+            rate_limiter=RateLimiter(max_calls=1, time_window=60.0),
+            security_headers=False,
+            key_func=lambda s: str(s.get("tenant", "default")),
+        )
+        cap1 = _ResponseCapture()
+        await mw({"type": "http", "tenant": "t1"}, AsyncMock(), cap1)
+        assert cap1.status == 200
+
+        cap2 = _ResponseCapture()
+        await mw({"type": "http", "tenant": "t2"}, AsyncMock(), cap2)
+        assert cap2.status == 200
+
+    def test_bridge_web_invalid_max_rate_limit_keys(self) -> None:
+        """max_rate_limit_keys < 1 raises ValueError."""
+        with pytest.raises(ValueError, match="max_rate_limit_keys must be >= 1"):
+            TaipanMiddleware(_make_dummy_app, max_rate_limit_keys=0)
+
+    @pytest.mark.asyncio
+    async def test_bridge_web_custom_rate_limiter_subclass_is_preserved(self) -> None:
+        """Custom RateLimiter subclasses are used directly instead of cloned."""
+
+        class CustomLimiter(RateLimiter):
+            def __init__(self) -> None:
+                super().__init__(max_calls=1, time_window=60.0)
+                self.calls = 0
+
+            def consume(self, tokens: float = 1.0) -> bool:
+                self.calls += 1
+                return super().consume(tokens)
+
+        custom = CustomLimiter()
+        mw = TaipanMiddleware(
+            _make_dummy_app,
+            rate_limiter=custom,
+            security_headers=False,
+        )
+        cap1 = _ResponseCapture()
+        await mw({"type": "http", "client": ("10.0.0.1", 1)}, AsyncMock(), cap1)
+        assert cap1.status == 200
+
+        cap2 = _ResponseCapture()
+        await mw({"type": "http", "client": ("10.0.0.2", 2)}, AsyncMock(), cap2)
+        assert cap2.status == 429
+        assert custom.calls == 2
