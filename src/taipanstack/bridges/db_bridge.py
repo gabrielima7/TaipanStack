@@ -82,6 +82,11 @@ class ResilientDatabase:
         *,
         circuit_breaker: CircuitBreaker | None = None,
         retry_config: RetryConfig | None = None,
+        retryable_exceptions: tuple[type[Exception], ...] = (
+            ConnectionError,
+            TimeoutError,
+            OSError,
+        ),
     ) -> None:
         """Initialize the resilient database wrapper.
 
@@ -89,11 +94,13 @@ class ResilientDatabase:
             engine: SQLAlchemy AsyncEngine.
             circuit_breaker: Optional circuit breaker.
             retry_config: Optional retry config.
+            retryable_exceptions: Transient exception types eligible for retry.
 
         """
         self._engine = engine  # type: ignore[misc]
         self._circuit_breaker = circuit_breaker
         self._retry_config = retry_config
+        self._retryable_exceptions = retryable_exceptions
 
     def _check_db_dependencies(self) -> Result[None, Exception]:
         if not _HAS_SQLALCHEMY:
@@ -136,7 +143,11 @@ class ResilientDatabase:
         )
         if self._circuit_breaker is not None:
             self._circuit_breaker._record_failure(exc)
-        if self._retry_config is not None and attempt < max_attempts:
+        if (
+            self._retry_config is not None
+            and attempt < max_attempts
+            and isinstance(exc, self._retryable_exceptions)
+        ):
             delay = calculate_delay(attempt, self._retry_config)
             await asyncio.sleep(min(delay, 3600.0))
             return True
@@ -216,6 +227,7 @@ class ResilientDatabase:
         statement: Executable,
         *,
         commit: bool = True,
+        idempotent: bool = False,
         **kwargs: object,
     ) -> Result[SQLAlchemyResult[object], Exception]:
         """Execute a SQL statement with resilience.
@@ -223,6 +235,7 @@ class ResilientDatabase:
         Args:
             statement: SQLAlchemy statement to execute.
             commit: Whether to commit the session after execution.
+            idempotent: Allow retries when ``commit=True`` (safe writes only).
             **kwargs: Passed to ``session.execute``.
 
         Returns:
@@ -238,7 +251,7 @@ class ResilientDatabase:
             return cb_result
 
         max_attempts = 1
-        if self._retry_config is not None:
+        if self._retry_config is not None and (not commit or idempotent):
             max_attempts = self._retry_config.max_attempts
 
         return await self._execute_loop(

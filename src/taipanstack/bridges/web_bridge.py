@@ -84,6 +84,7 @@ def result_to_response(
     *,
     status_ok: int = 200,
     status_err: int = 500,
+    include_error_details: bool = False,
 ) -> dict[str, object]:
     """Convert a ``Result`` to a JSON-friendly response dict.
 
@@ -102,7 +103,10 @@ def result_to_response(
     """
     if isinstance(result, Ok):
         return {"status": status_ok, "data": result.ok_value}
-    return {"status": status_err, "error": str(result.err_value)}
+    error_msg = (
+        str(result.err_value) if include_error_details else "Internal server error"
+    )
+    return {"status": status_err, "error": error_msg}
 
 
 async def _send_json_response(
@@ -203,9 +207,16 @@ class TaipanMiddleware:
         async def send_with_headers(message: MutableMapping[str, object]) -> None:
             if message.get("type") == "http.response.start":
                 headers = message.get("headers")
-                existing = list(headers) if isinstance(headers, (list, tuple)) else []  # type: ignore[misc]
-                existing.extend(extra_headers)  # type: ignore[misc]
-                message["headers"] = existing  # type: ignore[misc]
+                existing: list[tuple[bytes, bytes]] = (
+                    list(headers) if isinstance(headers, (list, tuple)) else []
+                )
+                existing_names: set[bytes] = {
+                    k.lower() for k, _ in existing if isinstance(k, bytes)
+                }
+                existing.extend(
+                    (k, v) for k, v in extra_headers if k.lower() not in existing_names
+                )
+                message["headers"] = existing
             await send(message)
 
         return send_with_headers
