@@ -472,3 +472,97 @@ def test_utils_logging_redact_custom_mutable_mapping() -> None:
     assert isinstance(redacted, dict)
     assert redacted["password"] == REDACTED_VALUE
     assert redacted["safe"] == "value"
+
+
+def test_utils_logging_json_format_escapes_special_chars() -> None:
+    """format_type='json' must emit valid JSON including exception and stack_info."""
+    import json
+    import logging
+    import sys
+
+    from taipanstack.utils.logging import setup_logging
+
+    setup_logging(level="INFO", format_type="json")
+    root = logging.getLogger()
+    formatter = root.handlers[0].formatter
+    assert formatter is not None
+    record = logging.LogRecord(
+        name="taipanstack.test",
+        level=logging.INFO,
+        pathname=__file__,
+        lineno=1,
+        msg='quote "here" \\ slash\nnewline',
+        args=(),
+        exc_info=None,
+    )
+    parsed = json.loads(formatter.format(record))
+    assert parsed["level"] == "INFO"
+    assert parsed["logger"] == "taipanstack.test"
+    assert parsed["message"] == 'quote "here" \\ slash\nnewline'
+    assert "timestamp" in parsed
+
+    try:
+        raise RuntimeError("boom")
+    except RuntimeError:
+        exc_record = logging.LogRecord(
+            name="taipanstack.test",
+            level=logging.ERROR,
+            pathname=__file__,
+            lineno=1,
+            msg="failed",
+            args=(),
+            exc_info=sys.exc_info(),
+            sinfo="Stack (most recent call last):",
+        )
+    exc_parsed = json.loads(formatter.format(exc_record))
+    assert "RuntimeError: boom" in exc_parsed["exception"]
+    assert "Stack" in exc_parsed["stack_info"]
+
+
+def test_utils_logging_structured_respects_level_and_log_file(
+    tmp_path: Path,
+) -> None:
+    """setup_logging(use_structured=True) must apply level and log_file cleanly."""
+    import logging
+    from unittest.mock import MagicMock, patch
+
+    import taipanstack.utils.logging as logging_mod
+
+    log_file = tmp_path / "structured.log"
+    mock_structlog = MagicMock()
+    root = logging.getLogger()
+    old_handlers = list(root.handlers)
+    old_level = root.level
+    try:
+        with (
+            patch.object(logging_mod, "HAS_STRUCTLOG", True),
+            patch.object(logging_mod, "structlog", mock_structlog, create=True),
+        ):
+            logging_mod.setup_logging(
+                level="WARNING",
+                log_file=str(log_file),
+                use_structured=True,
+            )
+            assert root.level == logging.WARNING
+            assert any(isinstance(h, logging.FileHandler) for h in root.handlers)
+            logging_mod._configure_structlog()
+            logging_mod._configure_structlog(log_file=str(log_file))
+    finally:
+        for handler in list(root.handlers):
+            if handler not in old_handlers:
+                handler.close()
+                root.removeHandler(handler)
+        root.setLevel(old_level)
+
+
+@pytest.mark.parametrize("bad_level", [True, "BASIC_FORMAT", "NOPE"])
+def test_utils_logging_invalid_level_rejected_without_opening_file(
+    tmp_path: Path, bad_level: object
+) -> None:
+    """Invalid log levels must fail before opening log_file."""
+    from taipanstack.utils.logging import setup_logging
+
+    log_file = tmp_path / "should_not_exist.log"
+    with pytest.raises((ValueError, TypeError), match="Invalid log level"):
+        setup_logging(level=bad_level, log_file=str(log_file))  # type: ignore[arg-type]
+    assert not log_file.exists()

@@ -15,13 +15,10 @@ import threading
 import time
 from collections import deque
 from dataclasses import dataclass
-from typing import TypeVar
 
 from taipanstack.resilience.circuit_breaker import CircuitState
 
 logger = logging.getLogger("taipanstack.resilience.adaptive.breaker")
-
-T = TypeVar("T")
 
 
 def _build_adaptive_metrics(
@@ -91,11 +88,12 @@ class AdaptiveCircuitBreaker:
         """Initialize the adaptive circuit breaker."""
         self.name = name
         self._min_throughput = self._validate_min_throughput(min_throughput)
+        validated_window = self._validate_window_size(window_size, self._min_throughput)
         self._target_error_rate = target_error_rate
         self._recovery_timeout = self._validate_recovery_timeout(recovery_timeout)
 
         # Rolling window: True = success, False = failure
-        self._window: deque[bool] = deque(maxlen=window_size)
+        self._window: deque[bool] = deque(maxlen=validated_window)
         self._state = CircuitState.CLOSED
         self._last_opened_at: float = 0.0
         self._lock = threading.Lock()
@@ -105,6 +103,14 @@ class AdaptiveCircuitBreaker:
         if min_throughput < 1:
             raise ValueError("min_throughput must be at least 1")
         return min_throughput
+
+    @staticmethod
+    def _validate_window_size(window_size: int, min_throughput: int) -> int:
+        if isinstance(window_size, bool) or not isinstance(window_size, int):
+            raise TypeError("window_size must be an integer")
+        if window_size < 1 or window_size < min_throughput:
+            raise ValueError("window_size must be at least 1 and >= min_throughput")
+        return window_size
 
     @staticmethod
     def _validate_recovery_timeout(recovery_timeout: float) -> float:

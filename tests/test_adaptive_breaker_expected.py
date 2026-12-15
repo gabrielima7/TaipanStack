@@ -2,6 +2,8 @@
 
 from unittest.mock import patch
 
+import pytest
+
 from taipanstack.resilience.adaptive.adaptive_breaker import (
     AdaptiveCircuitBreaker,
     AdaptiveMetrics,
@@ -179,3 +181,22 @@ class TestAdaptiveCircuitBreaker:
         # The window is now: [True, True, True, True, False, False, False, False, False, False]
         # Total: 10, Errors: 6 -> Error rate 60% -> Tripped!
         assert ab.state.value == CircuitState.OPEN.value
+
+
+@pytest.mark.parametrize(
+    ("window_size", "min_throughput"),
+    [(0, 1), (-5, 1), (5, 10)],
+)
+def test_adaptive_breaker_invalid_window_size_raises(
+    window_size: int, min_throughput: int
+) -> None:
+    """window_size < 1 or < min_throughput must raise ValueError."""
+    with pytest.raises(ValueError, match="window_size"):
+        AdaptiveCircuitBreaker(window_size=window_size, min_throughput=min_throughput)
+
+
+@pytest.mark.parametrize("bad_window", [True, False, 10.5])
+def test_adaptive_breaker_non_int_window_size_raises(bad_window: object) -> None:
+    """Non-int or bool window_size must raise TypeError."""
+    with pytest.raises(TypeError, match="window_size"):
+        AdaptiveCircuitBreaker(window_size=bad_window, min_throughput=1)  # type: ignore[arg-type]
