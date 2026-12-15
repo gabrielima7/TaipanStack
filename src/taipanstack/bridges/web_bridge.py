@@ -205,17 +205,26 @@ class TaipanMiddleware:
         self._rate_limiter = rate_limiter
         self._security_headers = security_headers
         self._headers_config = headers_config or SecurityHeadersConfig()
-        self._per_client = per_client
         self._key_func = key_func or _default_client_key
         self._max_rate_limit_keys = max_rate_limit_keys
+        params = self._extract_limiter_params(rate_limiter)
+        self._retry_after = (
+            max(1, math.ceil(params[1] / params[0])) if params is not None else 1
+        )
+        self._per_client_params: tuple[int, float] | None = (
+            params if per_client and type(rate_limiter) is RateLimiter else None
+        )
         # shortcut: in-memory LRU per-client buckets;
         # multi-worker deploys need a shared store (e.g. Redis)
         self._client_limiters: OrderedDict[str, RateLimiter] = OrderedDict()
 
-    def _get_limiter_params(self) -> tuple[int, float] | None:
+    @staticmethod
+    def _extract_limiter_params(
+        rate_limiter: RateLimiter | None,
+    ) -> tuple[int, float] | None:
         """Return (capacity, time_window) if rate_limiter has finite params."""
-        time_window: object = getattr(self._rate_limiter, "time_window", None)
-        capacity: object = getattr(self._rate_limiter, "capacity", None)
+        time_window: object = getattr(rate_limiter, "time_window", None)
+        capacity: object = getattr(rate_limiter, "capacity", None)
         if (
             isinstance(time_window, (int, float))
             and isinstance(capacity, (int, float))
@@ -229,10 +238,7 @@ class TaipanMiddleware:
 
     def _resolve_limiter(self, scope: Scope) -> RateLimiter | None:
         """Resolve the global or per-client rate limiter for a request."""
-        if self._rate_limiter is None:
-            return None
-        params = self._get_limiter_params()
-        if not self._per_client or params is None:
+        if self._per_client_params is None:
             return self._rate_limiter
 
         key = self._key_func(scope)
@@ -243,7 +249,7 @@ class TaipanMiddleware:
 
         if len(self._client_limiters) >= self._max_rate_limit_keys:
             self._client_limiters.popitem(last=False)
-        capacity, time_window = params
+        capacity, time_window = self._per_client_params
         limiter = RateLimiter(max_calls=capacity, time_window=time_window)
         self._client_limiters[key] = limiter
         return limiter
@@ -296,21 +302,15 @@ class TaipanMiddleware:
             return False
 
         logger.warning("Rate limit exceeded for request")
-        params = self._get_limiter_params()
-        if params is not None:
-            capacity, time_window = params
-            retry_after = max(1, math.ceil(time_window / capacity))
-        else:
-            retry_after = 1
         extra_headers: list[tuple[bytes, bytes]] = [
-            (b"retry-after", str(retry_after).encode()),
+            (b"retry-after", str(self._retry_after).encode()),
         ]
         if self._security_headers:
             extra_headers.extend(self._headers_config.to_headers())
         await _send_json_response(
             send,
             status=429,
-            body={"error": "Rate limit exceeded", "retry_after": retry_after},
+            body={"error": "Rate limit exceeded", "retry_after": self._retry_after},
             extra_headers=extra_headers,
         )
         return True

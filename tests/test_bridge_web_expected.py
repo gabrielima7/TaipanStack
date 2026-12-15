@@ -503,3 +503,31 @@ class TestPerClientRateLimiting:
         """max_rate_limit_keys < 1 raises ValueError."""
         with pytest.raises(ValueError, match="max_rate_limit_keys must be >= 1"):
             TaipanMiddleware(_make_dummy_app, max_rate_limit_keys=0)
+
+    @pytest.mark.asyncio
+    async def test_bridge_web_custom_rate_limiter_subclass_is_preserved(self) -> None:
+        """Custom RateLimiter subclasses are used directly instead of cloned."""
+
+        class CustomLimiter(RateLimiter):
+            def __init__(self) -> None:
+                super().__init__(max_calls=1, time_window=60.0)
+                self.calls = 0
+
+            def consume(self, tokens: float = 1.0) -> bool:
+                self.calls += 1
+                return super().consume(tokens)
+
+        custom = CustomLimiter()
+        mw = TaipanMiddleware(
+            _make_dummy_app,
+            rate_limiter=custom,
+            security_headers=False,
+        )
+        cap1 = _ResponseCapture()
+        await mw({"type": "http", "client": ("10.0.0.1", 1)}, AsyncMock(), cap1)
+        assert cap1.status == 200
+
+        cap2 = _ResponseCapture()
+        await mw({"type": "http", "client": ("10.0.0.2", 2)}, AsyncMock(), cap2)
+        assert cap2.status == 429
+        assert custom.calls == 2
