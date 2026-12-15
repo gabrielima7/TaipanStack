@@ -1,9 +1,11 @@
 name: ci-release-publish
 
 on:
+  workflow_run:
+    workflows: ["ci-push-validate"]
+    types: [completed]
+    branches: [main]
   push:
-    branches:
-      - main
     tags:
       - "v*"
       - "[0-9]+.*"
@@ -22,6 +24,7 @@ jobs:
   version-and-release:
     name: "[Release] Compute version, tag, and create GitHub release"
     runs-on: ubuntu-latest
+    if: ${{ github.event.name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
     permissions:
       contents: write
     outputs:
