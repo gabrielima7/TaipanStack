@@ -100,6 +100,14 @@ def _make_hashable(val: object, depth: int = 0) -> object:
     return _dispatch_hashable(val, depth)
 
 
+def _get_func_qualname(func: object) -> str:
+    qualname: object = getattr(func, "__qualname__", None)
+    if isinstance(qualname, str) and qualname:
+        return qualname
+    name: object = getattr(func, "__name__", None)
+    return name if isinstance(name, str) and name else "unknown"
+
+
 def _get_cache_key(
     func_name: str,
     args: tuple[object, ...],
@@ -117,12 +125,12 @@ def _is_valid_ttl_type(ttl: float) -> bool:
 
 
 def _is_valid_ttl_value(ttl: float) -> bool:
-    return math.isfinite(ttl) and ttl >= 0
+    return math.isfinite(ttl) and ttl > 0
 
 
 def _validate_ttl(ttl: float) -> None:
     if not _is_valid_ttl_type(ttl) or not _is_valid_ttl_value(ttl):
-        raise ValueError("ttl must be a finite non-negative number")
+        raise ValueError("ttl must be a finite positive number")
 
 
 def _validate_max_size(max_size: int) -> None:
@@ -170,7 +178,7 @@ def _execute_cached_async_wrapper(
     @functools.wraps(func)
     async def async_wrapper(*args: P.args, **kwargs: P.kwargs) -> Result[T, E]:
         cache_key = _get_cache_key(
-            cast(str, getattr(func, "__name__", "unknown")),
+            _get_func_qualname(func),
             cast(tuple[object, ...], args),
             cast(dict[str, object], kwargs),
         )
@@ -202,17 +210,42 @@ def _execute_cached_async_wrapper(
     return async_wrapper
 
 
+def _acquire_sync_key_lock(
+    cache_key: CacheKey,
+    sync_locks: dict[CacheKey, threading.Lock],
+    sync_waiters: dict[CacheKey, int],
+) -> threading.Lock:
+    if cache_key not in sync_locks:
+        sync_locks[cache_key] = threading.Lock()
+        sync_waiters[cache_key] = 0
+    sync_waiters[cache_key] += 1
+    return sync_locks[cache_key]
+
+
+def _release_sync_key_lock(
+    cache_key: CacheKey,
+    sync_locks: dict[CacheKey, threading.Lock],
+    sync_waiters: dict[CacheKey, int],
+) -> None:
+    sync_waiters[cache_key] -= 1
+    if sync_waiters[cache_key] == 0:
+        sync_locks.pop(cache_key, None)
+        sync_waiters.pop(cache_key, None)
+
+
 def _execute_cached_sync_wrapper(
     func: Callable[P, Result[T, E]],
     cache: CacheDict,
     lock: threading.Lock,
+    sync_locks: dict[CacheKey, threading.Lock],
+    sync_waiters: dict[CacheKey, int],
     max_size: int,
     ttl: float,
 ) -> Callable[P, Result[T, E]]:
     @functools.wraps(func)
     def sync_wrapper(*args: P.args, **kwargs: P.kwargs) -> Result[T, E]:
         cache_key = _get_cache_key(
-            cast(str, getattr(func, "__name__", "unknown")),
+            _get_func_qualname(func),
             cast(tuple[object, ...], args),
             cast(dict[str, object], kwargs),
         )
@@ -221,13 +254,25 @@ def _execute_cached_sync_wrapper(
             hit, value = _check_cache(cache_key, cache, now)
             if hit:
                 return Ok(cast(T, value))
+            key_lock = _acquire_sync_key_lock(cache_key, sync_locks, sync_waiters)
 
-        result = func(*args, **kwargs)
+        try:
+            with key_lock:
+                with lock:
+                    now = time.monotonic()
+                    hit, value = _check_cache(cache_key, cache, now)
+                    if hit:
+                        return Ok(cast(T, value))
 
-        with lock:
-            now = time.monotonic()
-            _update_cache(cache_key, result, cache, max_size, now, ttl)
-        return result
+                result = func(*args, **kwargs)
+
+                with lock:
+                    now = time.monotonic()
+                    _update_cache(cache_key, result, cache, max_size, now, ttl)
+                return result
+        finally:
+            with lock:
+                _release_sync_key_lock(cache_key, sync_locks, sync_waiters)
 
     return sync_wrapper
 
@@ -268,6 +313,8 @@ def cached(ttl: float, max_size: int = 1024) -> CacheDecorator:
     _locks: dict[CacheKey, asyncio.Lock] = {}
     _lock_waiters: dict[CacheKey, int] = {}
     _sync_lock = threading.Lock()
+    _sync_key_locks: dict[CacheKey, threading.Lock] = {}
+    _sync_key_waiters: dict[CacheKey, int] = {}
 
     def decorator(
         func: Callable[P, Result[T, E]] | Callable[P, Awaitable[Result[T, E]]],
@@ -280,7 +327,13 @@ def cached(ttl: float, max_size: int = 1024) -> CacheDecorator:
 
         func_sync = cast(Callable[P, Result[T, E]], func)
         return _execute_cached_sync_wrapper(
-            func_sync, _cache, _sync_lock, max_size, ttl
+            func_sync,
+            _cache,
+            _sync_lock,
+            _sync_key_locks,
+            _sync_key_waiters,
+            max_size,
+            ttl,
         )
 
     return cast(CacheDecorator, decorator)
