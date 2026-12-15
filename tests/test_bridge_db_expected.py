@@ -257,6 +257,7 @@ def test_bridge_db_success_coverage():
 
     # Fake successful import
     sys.modules["sqlalchemy"] = MagicMock()
+    sys.modules["sqlalchemy.exc"] = MagicMock(OperationalError=RuntimeError)
     sys.modules["sqlalchemy.ext"] = MagicMock()
     sys.modules["sqlalchemy.ext.asyncio"] = MagicMock()
 
@@ -273,6 +274,7 @@ def test_bridge_db_success_coverage():
     finally:
         # Cleanup
         sys.modules.pop("sqlalchemy", None)
+        sys.modules.pop("sqlalchemy.exc", None)
         sys.modules.pop("sqlalchemy.ext", None)
         sys.modules.pop("sqlalchemy.ext.asyncio", None)
         sys.modules.pop("redis", None)
@@ -541,5 +543,59 @@ async def test_bridge_db_does_not_retry_non_retryable_exception() -> None:
             result = await db.execute("SELECT 1", commit=False)
         assert isinstance(result, Err)
         assert calls == 1
+    finally:
+        _teardown_sqlalchemy_mock()
+
+
+@pytest.mark.asyncio
+async def test_bridge_db_retries_sqlalchemy_operational_error_and_allows_custom_exceptions() -> (
+    None
+):
+    """Default retryable_exceptions retries OperationalError and respects custom tuple."""
+
+    class _FakeOperationalError(Exception):
+        pass
+
+    mock_session = _setup_sqlalchemy_mock()
+    attempts = 0
+
+    async def flaky_execute(*args: object, **kwargs: object) -> str:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise _FakeOperationalError("lost connection")
+        return "ok"
+
+    mock_session.execute = flaky_execute
+    try:
+        with (
+            patch.object(db_mod, "_HAS_SQLALCHEMY", True),
+            patch.object(
+                db_mod,
+                "_DEFAULT_DB_RETRYABLE_EXCEPTIONS",
+                (ConnectionError, TimeoutError, _FakeOperationalError),
+            ),
+        ):
+            db = ResilientDatabase(
+                engine=MagicMock(),
+                retry_config=RetryConfig(
+                    max_attempts=2, initial_delay=0.0, max_delay=0.0, jitter=False
+                ),
+            )
+            res = await db.execute("SELECT 1", commit=False)
+            assert isinstance(res, Ok)
+            assert attempts == 2
+
+            custom_db = ResilientDatabase(
+                engine=MagicMock(),
+                retry_config=RetryConfig(
+                    max_attempts=2, initial_delay=0.0, max_delay=0.0, jitter=False
+                ),
+                retryable_exceptions=(RuntimeError,),
+            )
+            mock_session.execute = AsyncMock(side_effect=ConnectionError("ignored"))
+            res2 = await custom_db.execute("SELECT 1", commit=False)
+            assert isinstance(res2, Err)
+            assert mock_session.execute.await_count == 1
     finally:
         _teardown_sqlalchemy_mock()

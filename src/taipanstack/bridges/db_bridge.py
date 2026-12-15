@@ -30,11 +30,18 @@ logger = logging.getLogger("taipanstack.bridges.db")
 
 try:
     import sqlalchemy  # noqa: F401
+    from sqlalchemy.exc import OperationalError as _SQLAlchemyOperationalError
     from sqlalchemy.ext.asyncio import AsyncSession
 
     _HAS_SQLALCHEMY = True
+    _DEFAULT_DB_RETRYABLE_EXCEPTIONS: tuple[type[Exception], ...] = (
+        ConnectionError,
+        TimeoutError,
+        _SQLAlchemyOperationalError,
+    )
 except ImportError:
     _HAS_SQLALCHEMY = False
+    _DEFAULT_DB_RETRYABLE_EXCEPTIONS = (ConnectionError, TimeoutError)
 
 try:
     import redis.asyncio as aioredis
@@ -82,11 +89,7 @@ class ResilientDatabase:
         *,
         circuit_breaker: CircuitBreaker | None = None,
         retry_config: RetryConfig | None = None,
-        retryable_exceptions: tuple[type[Exception], ...] = (
-            ConnectionError,
-            TimeoutError,
-            OSError,
-        ),
+        retryable_exceptions: tuple[type[Exception], ...] | None = None,
     ) -> None:
         """Initialize the resilient database wrapper.
 
@@ -100,7 +103,11 @@ class ResilientDatabase:
         self._engine = engine  # type: ignore[misc]
         self._circuit_breaker = circuit_breaker
         self._retry_config = retry_config
-        self._retryable_exceptions = retryable_exceptions
+        self._retryable_exceptions = (
+            _DEFAULT_DB_RETRYABLE_EXCEPTIONS
+            if retryable_exceptions is None
+            else retryable_exceptions
+        )
 
     def _check_db_dependencies(self) -> Result[None, Exception]:
         if not _HAS_SQLALCHEMY:

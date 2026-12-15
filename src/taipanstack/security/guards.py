@@ -778,7 +778,12 @@ def _check_ip_safety(hostname: str) -> Result[str, SecurityError]:
                 ),
             )
 
-    return Ok(str(addr_infos[0][4][0]))
+    selected_ip = str(addr_infos[0][4][0])
+    for addr_info in addr_infos:
+        if addr_info[0] == socket.AF_INET:
+            selected_ip = str(addr_info[4][0])
+            break
+    return Ok(selected_ip)
 
 
 def resolve_safe_ip(

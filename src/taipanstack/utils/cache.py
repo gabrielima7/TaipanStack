@@ -19,6 +19,7 @@ from taipanstack.core.result import Ok, Result
 P = ParamSpec("P")
 T = TypeVar("T")
 E = TypeVar("E", bound=Exception)
+_LockT = TypeVar("_LockT", asyncio.Lock, threading.Lock)
 
 MAX_CACHE_KEY_DEPTH = 50
 
@@ -145,11 +146,12 @@ def _validate_ttl_max_size(ttl: float, max_size: int) -> None:
 
 def _get_or_create_lock(
     cache_key: CacheKey,
-    locks: dict[CacheKey, asyncio.Lock],
+    locks: dict[CacheKey, _LockT],
     lock_waiters: dict[CacheKey, int],
-) -> asyncio.Lock:
+    lock_factory: Callable[[], _LockT],
+) -> _LockT:
     if cache_key not in locks:
-        locks[cache_key] = asyncio.Lock()
+        locks[cache_key] = lock_factory()
         lock_waiters[cache_key] = 0
 
     lock_waiters[cache_key] += 1
@@ -158,7 +160,7 @@ def _get_or_create_lock(
 
 def _release_lock(
     cache_key: CacheKey,
-    locks: dict[CacheKey, asyncio.Lock],
+    locks: dict[CacheKey, _LockT],
     lock_waiters: dict[CacheKey, int],
 ) -> None:
     lock_waiters[cache_key] -= 1
@@ -175,10 +177,12 @@ def _execute_cached_async_wrapper(
     max_size: int,
     ttl: float,
 ) -> Callable[P, Awaitable[Result[T, E]]]:
+    func_name = _get_func_qualname(func)
+
     @functools.wraps(func)
     async def async_wrapper(*args: P.args, **kwargs: P.kwargs) -> Result[T, E]:
         cache_key = _get_cache_key(
-            _get_func_qualname(func),
+            func_name,
             cast(tuple[object, ...], args),
             cast(dict[str, object], kwargs),
         )
@@ -189,7 +193,7 @@ def _execute_cached_async_wrapper(
         if hit:
             return Ok(cast(T, value))
 
-        lock = _get_or_create_lock(cache_key, locks, lock_waiters)
+        lock = _get_or_create_lock(cache_key, locks, lock_waiters, asyncio.Lock)
 
         try:
             async with lock:
@@ -210,29 +214,6 @@ def _execute_cached_async_wrapper(
     return async_wrapper
 
 
-def _acquire_sync_key_lock(
-    cache_key: CacheKey,
-    sync_locks: dict[CacheKey, threading.Lock],
-    sync_waiters: dict[CacheKey, int],
-) -> threading.Lock:
-    if cache_key not in sync_locks:
-        sync_locks[cache_key] = threading.Lock()
-        sync_waiters[cache_key] = 0
-    sync_waiters[cache_key] += 1
-    return sync_locks[cache_key]
-
-
-def _release_sync_key_lock(
-    cache_key: CacheKey,
-    sync_locks: dict[CacheKey, threading.Lock],
-    sync_waiters: dict[CacheKey, int],
-) -> None:
-    sync_waiters[cache_key] -= 1
-    if sync_waiters[cache_key] == 0:
-        sync_locks.pop(cache_key, None)
-        sync_waiters.pop(cache_key, None)
-
-
 def _execute_cached_sync_wrapper(
     func: Callable[P, Result[T, E]],
     cache: CacheDict,
@@ -242,10 +223,12 @@ def _execute_cached_sync_wrapper(
     max_size: int,
     ttl: float,
 ) -> Callable[P, Result[T, E]]:
+    func_name = _get_func_qualname(func)
+
     @functools.wraps(func)
     def sync_wrapper(*args: P.args, **kwargs: P.kwargs) -> Result[T, E]:
         cache_key = _get_cache_key(
-            _get_func_qualname(func),
+            func_name,
             cast(tuple[object, ...], args),
             cast(dict[str, object], kwargs),
         )
@@ -254,7 +237,9 @@ def _execute_cached_sync_wrapper(
             hit, value = _check_cache(cache_key, cache, now)
             if hit:
                 return Ok(cast(T, value))
-            key_lock = _acquire_sync_key_lock(cache_key, sync_locks, sync_waiters)
+            key_lock = _get_or_create_lock(
+                cache_key, sync_locks, sync_waiters, threading.Lock
+            )
 
         try:
             with key_lock:
@@ -272,7 +257,7 @@ def _execute_cached_sync_wrapper(
                 return result
         finally:
             with lock:
-                _release_sync_key_lock(cache_key, sync_locks, sync_waiters)
+                _release_lock(cache_key, sync_locks, sync_waiters)
 
     return sync_wrapper
 

@@ -184,6 +184,8 @@ def _pin_url_to_ip(
     url: str,
     safe_ip: str | None,
     kwargs: dict[str, object],
+    *,
+    client_has_host: bool = False,
 ) -> tuple[str, dict[str, object]]:
     """Rewrite URL host to the validated IP and preserve Host/SNI."""
     if safe_ip is None:
@@ -216,16 +218,17 @@ def _pin_url_to_ip(
     updated = dict(kwargs)
     raw_headers = updated.get("headers")
     headers: dict[str, str] = dict(raw_headers) if isinstance(raw_headers, dict) else {}
-    if not any(k.lower() == "host" for k in headers):
+    if not client_has_host and not any(k.lower() == "host" for k in headers):
         headers["Host"] = f"{hostname}{port_suffix}"
-    updated["headers"] = headers
+    if headers or raw_headers is not None:
+        updated["headers"] = headers
 
     if parts.scheme.lower() == "https":
         raw_ext = updated.get("extensions")
         extensions: dict[str, object] = (
             dict(raw_ext) if isinstance(raw_ext, dict) else {}
         )
-        extensions.setdefault("sni_hostname", hostname.encode("ascii"))
+        extensions.setdefault("sni_hostname", hostname.encode("idna"))
         updated["extensions"] = extensions
 
     return pinned_url, updated
@@ -577,10 +580,15 @@ class SafeHttpClient:
         if isinstance(precondition, Err):
             return precondition
 
+        client_headers: object = getattr(self._client, "headers", None)
+        client_has_host = isinstance(client_headers, Mapping) and any(
+            isinstance(k, str) and k.lower() == "host" for k in client_headers
+        )
         pinned_url, pinned_kwargs = _pin_url_to_ip(
             target_url if precondition.ok_value is not None else url,
             precondition.ok_value,
             cast(dict[str, object], kwargs),
+            client_has_host=client_has_host,
         )
 
         # Per-request kwarg wins; otherwise the client's own default.

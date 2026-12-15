@@ -1204,3 +1204,74 @@ class TestHttpBridgeDnsPinning:
         url2, kw2 = _pin_url_to_ip("/relative", "93.184.216.34", {})
         assert url2 == "/relative"
         assert kw2 == {}
+
+    @pytest.mark.asyncio
+    async def test_pin_url_to_ip_idn_hostname_encodes_punycode(self) -> None:
+        from taipanstack.bridges.http_bridge import _pin_url_to_ip
+
+        url, kw = _pin_url_to_ip(
+            "https://münchen.de/api",
+            "93.184.216.34",
+            {},
+        )
+        assert url == "https://93.184.216.34/api"
+        assert kw["headers"] == {"Host": "münchen.de"}
+        assert kw["extensions"] == {"sni_hostname": b"xn--mnchen-3ya.de"}
+
+    @pytest.mark.asyncio
+    async def test_pin_url_to_ip_respects_client_level_host_header(self) -> None:
+        from taipanstack.bridges.http_bridge import SafeHttpClient
+
+        captured: list[httpx.Request] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            captured.append(request)
+            return httpx.Response(200, text="ok", request=request)
+
+        with patch(
+            "taipanstack.bridges.http_bridge.resolve_safe_ip",
+            return_value=Ok(("https://api.example.com/v1", "93.184.216.34")),
+        ):
+            async with SafeHttpClient(
+                headers={"Host": "vhost.internal"},
+                mounts={"all://": httpx.MockTransport(handler)},
+            ) as client:
+                result = await client.get("https://api.example.com/v1")
+
+        assert isinstance(result, Ok)
+        assert len(captured) == 1
+        assert str(captured[0].url) == "https://93.184.216.34/v1"
+        assert captured[0].headers["host"] == "vhost.internal"
+        assert captured[0].extensions["sni_hostname"] == b"api.example.com"
+
+    @pytest.mark.asyncio
+    async def test_safe_request_real_mock_transport_receives_pinned_ip_host_and_sni(
+        self,
+    ) -> None:
+        from taipanstack.bridges.http_bridge import safe_request
+
+        captured: list[httpx.Request] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            captured.append(request)
+            return httpx.Response(200, text="ok", request=request)
+
+        real_client_cls = httpx.AsyncClient
+
+        def _factory(**kwargs: object) -> httpx.AsyncClient:
+            return real_client_cls(transport=httpx.MockTransport(handler), **kwargs)
+
+        with (
+            patch(
+                "taipanstack.bridges.http_bridge.resolve_safe_ip",
+                return_value=Ok(("https://api.example.com/v1", "93.184.216.34")),
+            ),
+            patch("taipanstack.bridges.http_bridge.httpx.AsyncClient", new=_factory),
+        ):
+            result = await safe_request("GET", "https://api.example.com/v1")
+
+        assert isinstance(result, Ok)
+        assert len(captured) == 1
+        assert str(captured[0].url) == "https://93.184.216.34/v1"
+        assert captured[0].headers["host"] == "api.example.com"
+        assert captured[0].extensions["sni_hostname"] == b"api.example.com"

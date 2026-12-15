@@ -49,11 +49,12 @@ def test_security_cache_unbounded_security_cache_bounded():
 
     assert cache_dict is not None
     # Verify key for 2 is NOT in cache_dict
-    key_for_2 = ("lru_test", (2,), ())
+    qualname = lru_test.__qualname__
+    key_for_2 = (qualname, (2,), ())
     assert key_for_2 not in cache_dict
-    assert ("lru_test", (1,), ()) in cache_dict
-    assert ("lru_test", (3,), ()) in cache_dict
-    assert ("lru_test", (4,), ()) in cache_dict
+    assert (qualname, (1,), ()) in cache_dict
+    assert (qualname, (3,), ()) in cache_dict
+    assert (qualname, (4,), ()) in cache_dict
 
 
 @pytest.mark.asyncio
