@@ -345,3 +345,53 @@ async def test_coverage_orchestrator_orchestrator_execute_inner_exception_with_b
         result = await orch.execute(lambda: "test")
         assert isinstance(result, Err)
         assert str(result.err_value) == "inner fail bh"
+
+
+@pytest.mark.asyncio
+async def test_orchestrator_with_retry_clears_adaptive_retry() -> None:
+    """Overriding AdaptiveRetry with RetryConfig must clear _adaptive_retry."""
+    from taipanstack.resilience.adaptive.adaptive_retry import AdaptiveRetry
+    from taipanstack.resilience.adaptive.orchestrator import ResilienceOrchestrator
+    from taipanstack.resilience.retry import RetryConfig
+
+    orch: ResilienceOrchestrator[str] = (
+        ResilienceOrchestrator("override")
+        .with_retry(AdaptiveRetry(max_attempts=3))
+        .with_retry(RetryConfig(max_attempts=2))
+    )
+    assert orch._adaptive_retry is None
+    assert orch._retry_config == RetryConfig(max_attempts=2)
+
+
+@pytest.mark.asyncio
+async def test_orchestrator_preserves_user_timeout_error_when_no_timeout() -> None:
+    """User-raised TimeoutError must not be rewritten when self._timeout is None."""
+    from taipanstack.core.result import Err
+    from taipanstack.resilience.adaptive.orchestrator import ResilienceOrchestrator
+
+    async def raises_timeout() -> str:
+        raise TimeoutError("upstream socket timed out")
+
+    orch: ResilienceOrchestrator[str] = ResilienceOrchestrator("no-timeout")
+    result = await orch.execute(raises_timeout)
+    assert isinstance(result, Err)
+    assert isinstance(result.err_value, TimeoutError)
+    assert str(result.err_value) == "upstream socket timed out"
+
+
+@pytest.mark.asyncio
+async def test_orchestrator_preserves_user_timeout_error_even_with_timeout() -> None:
+    """User-raised TimeoutError must not be rewritten when pipeline timeout did not expire."""
+    from taipanstack.core.result import Err
+    from taipanstack.resilience.adaptive.orchestrator import ResilienceOrchestrator
+
+    async def raises_timeout() -> str:
+        raise TimeoutError("downstream timeout")
+
+    orch: ResilienceOrchestrator[str] = ResilienceOrchestrator(
+        "with-timeout"
+    ).with_timeout(5.0)
+    result = await orch.execute(raises_timeout)
+    assert isinstance(result, Err)
+    assert isinstance(result.err_value, TimeoutError)
+    assert str(result.err_value) == "downstream timeout"

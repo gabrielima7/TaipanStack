@@ -28,7 +28,6 @@ from taipanstack.resilience.retry import RetryConfig, calculate_delay
 logger = logging.getLogger("taipanstack.resilience.adaptive.orchestrator")
 
 T = TypeVar("T")
-E = TypeVar("E", bound=Exception)
 P = ParamSpec("P")
 
 
@@ -144,6 +143,7 @@ class ResilienceOrchestrator(Generic[T]):
             self._adaptive_retry = config
             self._retry_config = config.to_retry_config()
         else:
+            self._adaptive_retry = None
             self._retry_config = config
         return self
 
@@ -452,19 +452,6 @@ class ResilienceOrchestrator(Generic[T]):
             return result
         return self._apply_fallback(Err(last_error))
 
-    async def _run_fn_with_timeout(
-        self,
-        fn: Callable[P, Awaitable[T]],
-        *args: P.args,
-        **kwargs: P.kwargs,
-    ) -> T | Result[T, Exception]:
-        if self._timeout is not None:
-            return await asyncio.wait_for(
-                fn(*args, **kwargs),
-                timeout=self._timeout,
-            )
-        return await fn(*args, **kwargs)
-
     def _process_timeout_success_result(
         self,
         result: T | Result[T, Exception],
@@ -491,15 +478,22 @@ class ResilienceOrchestrator(Generic[T]):
             ``Ok(result)`` or ``Err``.
 
         """
+        cm = asyncio.timeout(self._timeout) if self._timeout is not None else None
         try:
-            result = await self._run_fn_with_timeout(fn, *args, **kwargs)
+            if cm is not None:
+                async with cm:
+                    result: T | Result[T, Exception] = await fn(*args, **kwargs)
+            else:
+                result = await fn(*args, **kwargs)
             return self._process_timeout_success_result(result)
-        except TimeoutError:
-            return Err(
-                TimeoutError(
-                    f"Pipeline '{self.name}' timed out after {self._timeout}s"
-                ),
-            )
+        except TimeoutError as exc:
+            if cm is not None and cm.expired():
+                return Err(
+                    TimeoutError(
+                        f"Pipeline '{self.name}' timed out after {self._timeout}s"
+                    ),
+                )
+            return Err(exc)
         except Exception as exc:
             return Err(exc)
 

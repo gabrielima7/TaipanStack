@@ -5,8 +5,8 @@ Provides a configured logger with support for structured output,
 context propagation, and proper formatting.
 """
 
+import json
 import logging
-import logging as _std_logging
 import re
 import sys
 from collections.abc import Iterator, MutableMapping
@@ -431,12 +431,65 @@ class StackLogger:
             self._logger.exception(self._format_message(message, **kwargs))  # type: ignore[misc]
 
 
-def _configure_structlog(*, level: int | str | None = None) -> None:
+class _JsonFormatter(logging.Formatter):
+    """Format log records as properly escaped JSON."""
+
+    def format(self, record: logging.LogRecord) -> str:
+        """Serialize the log record to a valid JSON string."""
+        payload: dict[str, str] = {
+            "timestamp": self.formatTime(record),
+            "level": record.levelname,
+            "logger": record.name,
+            "message": record.getMessage(),
+        }
+        if record.exc_info:
+            payload["exception"] = self.formatException(record.exc_info)
+        if record.stack_info:
+            payload["stack_info"] = self.formatStack(record.stack_info)
+        return json.dumps(payload)
+
+
+def _resolve_log_level(level: int | str) -> int:
+    """Resolve a string or int log level, rejecting invalid values."""
+    if isinstance(level, bool):
+        raise TypeError(f"Invalid log level: {level!r}")
+    if isinstance(level, int):
+        return level
+    resolved = logging.getLevelNamesMapping().get(level.upper())
+    if resolved is None:
+        raise ValueError(f"Invalid log level: {level!r}")
+    return resolved
+
+
+def _build_handlers(
+    log_file: str | None,
+    formatter: logging.Formatter | None = None,
+) -> list[logging.Handler]:
+    """Build stdout and optional file handlers."""
+    handlers: list[logging.Handler] = [logging.StreamHandler(sys.stdout)]
+    if log_file:
+        handlers.append(logging.FileHandler(log_file, encoding="utf-8"))
+    if formatter is not None:
+        for handler in handlers:
+            handler.setFormatter(formatter)
+    return handlers
+
+
+def _configure_structlog(
+    *,
+    level: int | str | None = None,
+    log_file: str | None = None,
+) -> None:
     """Configure structlog with default processors and settings."""
-    if level is not None:
-        if isinstance(level, str):
-            level = getattr(_std_logging, level.upper(), _std_logging.INFO)
-        _std_logging.basicConfig(level=level)  # type: ignore[misc]
+    if level is not None or log_file is not None:
+        resolved_level = (
+            _resolve_log_level(level) if level is not None else logging.INFO
+        )
+        logging.basicConfig(
+            level=resolved_level,
+            handlers=_build_handlers(log_file),
+            force=True,
+        )
 
     structlog.configure(
         processors=[
@@ -457,14 +510,13 @@ def _configure_structlog(*, level: int | str | None = None) -> None:
     )
 
 
-def _get_log_format(format_type: str) -> str:
-    """Get the appropriate log format string."""
+def _get_formatter(format_type: str) -> logging.Formatter:
+    """Get the appropriate log formatter."""
     if format_type == "simple":
-        return "%(levelname)s: %(message)s"
-    elif format_type == "json":
-        return JSON_FORMAT
-    else:
-        return DEFAULT_FORMAT
+        return logging.Formatter("%(levelname)s: %(message)s")
+    if format_type == "json":
+        return _JsonFormatter()
+    return logging.Formatter(DEFAULT_FORMAT)
 
 
 def setup_logging(
@@ -483,21 +535,14 @@ def setup_logging(
         use_structured: Use structlog if available.
 
     """
-    # Configure structlog if available and requested
     if use_structured and HAS_STRUCTLOG:
-        _configure_structlog()
+        _configure_structlog(level=level, log_file=log_file)
         return
 
-    log_format = _get_log_format(format_type)
-
-    handlers: list[logging.Handler] = [logging.StreamHandler(sys.stdout)]
-
-    if log_file:
-        handlers.append(logging.FileHandler(log_file, encoding="utf-8"))
-
+    resolved_level = _resolve_log_level(level)
+    handlers = _build_handlers(log_file, _get_formatter(format_type))
     logging.basicConfig(
-        level=getattr(logging, level.upper()),  # type: ignore[misc]
-        format=log_format,
+        level=resolved_level,
         handlers=handlers,
         force=True,
     )
