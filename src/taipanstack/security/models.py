@@ -1,7 +1,7 @@
 """Secure base models."""
 
 import json
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from typing import TYPE_CHECKING, Literal, TypeAlias, cast
 
 from pydantic import BaseModel, ConfigDict
@@ -12,7 +12,13 @@ else:
     IncEx: TypeAlias = set[int] | set[str] | dict[int, object] | dict[str, object]
 
 from taipanstack.utils import logging as _logging
-from taipanstack.utils.logging import REDACTED_VALUE, _is_sensitive, _redact
+from taipanstack.utils.logging import (
+    MAX_DEPTH_VALUE,
+    MAX_REDACT_DEPTH,
+    REDACTED_VALUE,
+    _is_sensitive,
+    _redact,
+)
 
 __all__ = ["SecureBaseModel"]
 
@@ -20,6 +26,68 @@ __all__ = ["SecureBaseModel"]
 def _is_sensitive_key(key: object) -> bool:
     """Check if a given key is considered sensitive."""
     return _is_sensitive(key, _logging._SENSITIVE_KEY_REGEX)
+
+
+def _redact_repr_set(
+    value: set[object] | frozenset[object],
+    seen: set[int],
+    depth: int,
+) -> object:
+    """Redact a set or frozenset, falling back to list if items become unhashable."""
+    items = [_redact_repr_value(item, seen, depth + 1) for item in value]
+    try:
+        return frozenset(items) if isinstance(value, frozenset) else set(items)
+    except TypeError:
+        return items
+
+
+def _redact_repr_pairs(
+    pairs: Iterator[tuple[object, object]],
+    seen: set[int],
+    depth: int,
+) -> dict[object, object]:
+    """Redact key-value pairs for repr/str."""
+    return {
+        k: REDACTED_VALUE
+        if _is_sensitive_key(k)
+        else _redact_repr_value(v, seen, depth + 1)
+        for k, v in pairs
+    }
+
+
+def _redact_repr_value(
+    value: object,
+    seen: set[int],
+    depth: int = 0,
+) -> object:
+    """Redact nested collections and plain Pydantic models for repr/str."""
+    if depth > MAX_REDACT_DEPTH:
+        return MAX_DEPTH_VALUE
+    if _logging._SENSITIVE_KEY_REGEX is None:
+        return value
+    obj_id = id(value)
+    if obj_id in seen:
+        return REDACTED_VALUE
+    if isinstance(value, SecureBaseModel) or not isinstance(
+        value,
+        (BaseModel, Mapping, list, tuple, set, frozenset),  # type: ignore[misc]
+    ):
+        return value
+    seen.add(obj_id)
+    try:
+        if isinstance(value, BaseModel):  # type: ignore[misc]
+            pairs: Iterator[tuple[object, object]] = iter(value.__repr_args__())
+            result: object = _redact_repr_pairs(pairs, seen, depth)
+        elif isinstance(value, Mapping):
+            result = _redact_repr_pairs(iter(value.items()), seen, depth)
+        elif isinstance(value, (set, frozenset)):
+            result = _redact_repr_set(value, seen, depth)
+        else:
+            redacted = [_redact_repr_value(item, seen, depth + 1) for item in value]
+            result = redacted if isinstance(value, list) else tuple(redacted)
+        return result
+    finally:
+        seen.remove(obj_id)
 
 
 class SecureBaseModel(BaseModel):
@@ -33,11 +101,12 @@ class SecureBaseModel(BaseModel):
 
     def __repr_args__(self) -> Iterator[tuple[str | None, object]]:
         """Provide arguments for string representation, redacting sensitive fields."""
+        seen = {id(self)}
         for k, v in super().__repr_args__():
             if _is_sensitive_key(k):
                 yield k, REDACTED_VALUE
             else:
-                yield k, v
+                yield k, _redact_repr_value(v, seen)
 
     def model_dump(  # noqa: PLR0913
         self,

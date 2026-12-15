@@ -238,9 +238,7 @@ def test_security_decorators_additional_security_decorators_timeout_type_error()
 
     from taipanstack.security.decorators import timeout
 
-    with pytest.raises(
-        ValueError, match="timeout must be a finite non-negative number"
-    ):
+    with pytest.raises(ValueError, match="timeout must be a finite positive number"):
 
         @timeout("string")
         def func() -> None:
