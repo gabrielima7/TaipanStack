@@ -187,3 +187,110 @@ class TestSecureBaseModel:
             "city": "Fortaleza",
             "password": REDACTED_VALUE,
         }
+
+    def test_security_models_repr_redacts_nested_structures(self) -> None:
+        """Test that str() and repr() redact nested dicts, lists, tuples, and models."""
+
+        class DbConfig(BaseModel):
+            password: str
+            port: int
+
+        class NestedSecure(SecureBaseModel):
+            api_key: str
+            label: str
+
+        class AppConfig(SecureBaseModel):
+            meta: dict[str, object]
+            dbs: list[DbConfig]
+            pair: tuple[dict[str, str], str]
+            nested_secure: NestedSecure
+
+        config = AppConfig(
+            meta={"token": "tok_secret", "env": "prod"},
+            dbs=[DbConfig(password="db_secret", port=5432)],
+            pair=({"secret_key": "tuple_secret"}, "ok"),
+            nested_secure=NestedSecure(api_key="nested_api_secret", label="v1"),
+        )
+
+        for rendered in (repr(config), str(config)):
+            assert "tok_secret" not in rendered
+            assert "db_secret" not in rendered
+            assert "tuple_secret" not in rendered
+            assert "nested_api_secret" not in rendered
+            assert "prod" in rendered
+            assert "5432" in rendered
+            assert "v1" in rendered
+            assert REDACTED_VALUE in rendered
+
+    def test_security_models_repr_handles_cycles_depth_and_disabled_regex(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Test repr handles circular refs, max depth, and disabled redaction."""
+        from taipanstack.utils import logging as logging_mod
+
+        class Container(SecureBaseModel):
+            payload: object
+
+        cyclic: dict[str, object] = {"password": "cycle_secret"}
+        cyclic["self"] = cyclic
+        rendered_cyclic = repr(Container(payload=cyclic))
+        assert "cycle_secret" not in rendered_cyclic
+        assert REDACTED_VALUE in rendered_cyclic
+
+        deep: dict[str, object] = {}
+        curr = deep
+        for _ in range(105):
+            curr["next"] = {}
+            curr = curr["next"]  # type: ignore[assignment]
+        assert logging_mod.MAX_DEPTH_VALUE in repr(Container(payload=deep))
+
+        monkeypatch.setattr(logging_mod, "_SENSITIVE_KEY_REGEX", None)
+        plain = Container(payload={"password": "visible_when_disabled"})
+        assert "visible_when_disabled" in repr(plain)
+
+    def test_security_models_repr_redacts_mappings_sets_and_model_cycles(self) -> None:
+        """Test repr redacts MappingProxyType, sets/frozensets, and cyclic models."""
+        from types import MappingProxyType
+
+        from pydantic import ConfigDict
+
+        class FrozenPlain(BaseModel):
+            model_config = ConfigDict(frozen=True)
+            password: str
+
+        class CyclicPlain(BaseModel):
+            payload: object
+
+        class Container(SecureBaseModel):
+            payload: object
+
+        container = Container(
+            payload={
+                "proxy": MappingProxyType({"api_key": "proxy_secret", "ok": 1}),
+                "plain_set": {"alpha"},
+                "plain_frozenset": frozenset({"beta"}),
+                "model_set": {FrozenPlain(password="set_model_secret")},
+            }
+        )
+        rendered = repr(container)
+        assert "proxy_secret" not in rendered
+        assert "set_model_secret" not in rendered
+        assert "alpha" in rendered
+        assert "beta" in rendered
+        assert REDACTED_VALUE in rendered
+
+        # Self-referencing SecureBaseModel must not hit RecursionError
+        self_dict: dict[str, object] = {"password": "self_secret"}
+        self_model = Container(payload=self_dict)
+        self_dict["self"] = self_model
+        rendered_self = repr(self_model)
+        assert "self_secret" not in rendered_self
+        assert REDACTED_VALUE in rendered_self
+
+        # Cyclic plain BaseModel must not leak or hit RecursionError
+        plain_dict: dict[str, object] = {"password": "plain_cycle_secret"}
+        plain_model = CyclicPlain(payload=plain_dict)
+        plain_dict["model"] = plain_model
+        rendered_plain = repr(Container(payload=plain_model))
+        assert "plain_cycle_secret" not in rendered_plain
+        assert REDACTED_VALUE in rendered_plain

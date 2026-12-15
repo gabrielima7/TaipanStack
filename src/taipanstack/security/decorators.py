@@ -12,6 +12,7 @@ import math
 import signal
 import sys
 import threading
+import time
 from collections.abc import Callable
 from types import FrameType
 from typing import ParamSpec, TypeVar
@@ -238,11 +239,12 @@ def guard_exceptions(
 def _validate_timeout_seconds(seconds: float) -> None:
     """Validate timeout duration."""
     if (
-        not isinstance(seconds, (int, float))
+        isinstance(seconds, bool)
+        or not isinstance(seconds, (int, float))
         or not math.isfinite(seconds)
-        or seconds < 0
+        or seconds <= 0
     ):
-        raise ValueError("timeout must be a finite non-negative number")
+        raise ValueError("timeout must be a finite positive number")
 
 
 def _is_signal_supported(use_signal: bool) -> bool:
@@ -316,20 +318,28 @@ def _timeout_with_signal(
     kwargs: dict[str, object],
 ) -> R:
     """Implement timeout using Unix signals."""
+    raw_timer = signal.getitimer(signal.ITIMER_REAL)
+    prev_remaining, prev_interval = (
+        raw_timer if isinstance(raw_timer, tuple) else (0.0, 0.0)
+    )
+    # Never extend or replace an already-shorter active outer deadline
+    if 0 < prev_remaining <= seconds:
+        return func(*args, **kwargs)
 
     def handler(_signum: int, _frame: FrameType | None) -> None:
         raise OperationTimeoutError(seconds, func.__name__)  # type: ignore[misc]
 
-    # Set up signal handler
+    start = time.monotonic()
     old_handler = signal.signal(signal.SIGALRM, handler)
-    signal.setitimer(signal.ITIMER_REAL, seconds)
-
     try:
+        signal.setitimer(signal.ITIMER_REAL, seconds)
         return func(*args, **kwargs)
     finally:
-        # Restore old handler and cancel alarm
         signal.setitimer(signal.ITIMER_REAL, 0)
         signal.signal(signal.SIGALRM, old_handler)
+        if prev_remaining > 0:
+            remaining = max(prev_remaining - (time.monotonic() - start), 1e-6)
+            signal.setitimer(signal.ITIMER_REAL, remaining, prev_interval)
 
 
 def _timeout_with_thread(

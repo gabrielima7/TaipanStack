@@ -207,7 +207,7 @@ class TestTimeout:
     def test_security_decorators_timeout_negative_value(self) -> None:
         """Test timeout with negative seconds."""
         with pytest.raises(
-            ValueError, match="timeout must be a finite non-negative number"
+            ValueError, match="timeout must be a finite positive number"
         ):
 
             @timeout(-1.0)
@@ -217,7 +217,7 @@ class TestTimeout:
     def test_security_decorators_timeout_nan_value(self) -> None:
         """Test timeout with NaN seconds."""
         with pytest.raises(
-            ValueError, match="timeout must be a finite non-negative number"
+            ValueError, match="timeout must be a finite positive number"
         ):
 
             @timeout(float("nan"))
@@ -227,12 +227,58 @@ class TestTimeout:
     def test_security_decorators_timeout_inf_value(self) -> None:
         """Test timeout with Infinity seconds."""
         with pytest.raises(
-            ValueError, match="timeout must be a finite non-negative number"
+            ValueError, match="timeout must be a finite positive number"
         ):
 
             @timeout(float("inf"))
             def func() -> None:
                 return None
+
+    @pytest.mark.parametrize("bad_seconds", [0, 0.0, False, True])
+    def test_security_decorators_timeout_zero_and_bool_rejected(
+        self, bad_seconds: object
+    ) -> None:
+        """Test timeout rejects zero and boolean values."""
+        with pytest.raises(
+            ValueError, match="timeout must be a finite positive number"
+        ):
+
+            @timeout(bad_seconds)  # type: ignore[arg-type]
+            def func() -> None:
+                return None
+
+    def test_security_decorators_nested_signal_timeout_restores_outer(self) -> None:
+        """Inner signal timeout must restore outer timer on exit."""
+
+        @timeout(0.05, use_signal=True)
+        def inner_fast() -> str:
+            return "ok"
+
+        @timeout(0.08, use_signal=True)
+        def outer_slow() -> str:
+            assert inner_fast() == "ok"
+            time.sleep(0.5)
+            return "never"
+
+        with pytest.raises(OperationTimeoutError) as exc_info:
+            outer_slow()
+        assert exc_info.value.func_name == "outer_slow"
+
+    def test_security_decorators_nested_signal_timeout_clamps_to_outer(self) -> None:
+        """Inner timeout longer than outer remaining time must not extend outer deadline."""
+
+        @timeout(5.0, use_signal=True)
+        def inner_long() -> str:
+            time.sleep(0.5)
+            return "never"
+
+        @timeout(0.06, use_signal=True)
+        def outer_short() -> str:
+            return inner_long()
+
+        with pytest.raises(OperationTimeoutError) as exc_info:
+            outer_short()
+        assert exc_info.value.func_name == "outer_short"
 
     def test_security_decorators_timeout_with_exception_in_thread(
         self,
