@@ -324,7 +324,7 @@ class ResilientRedis:
         if cmd.startswith("_") or not cmd.isidentifier():
             return Err(ValueError(f"Invalid Redis command: {command!r}"))
         fn = getattr(self._client, cmd, None)  # type: ignore[misc]
-        if not callable(fn):
+        if not callable(fn):  # type: ignore[misc]
             return Err(ValueError(f"Unsupported Redis command: {command!r}"))
         try:
             result = await fn(*args)  # type: ignore[misc]
