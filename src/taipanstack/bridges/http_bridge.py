@@ -95,9 +95,6 @@ try:
 except ImportError:
     _HAS_HTTPX = False
 
-if TYPE_CHECKING:
-    import httpx
-
 # Default status codes that trigger a retry
 _RETRYABLE_STATUS_CODES: frozenset[int] = frozenset({500, 502, 503, 504, 429})
 
@@ -529,6 +526,9 @@ class SafeHttpClient:
             **self._client_kwargs,  # type: ignore[misc]
             "event_hooks": hooks,
         }
+        if self._client is not None:
+            old, self._client = self._client, None
+            await old.aclose()
         self._client = httpx.AsyncClient(
             timeout=self._timeout,
             **client_kwargs,  # type: ignore[misc]

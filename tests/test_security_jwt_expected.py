@@ -3,6 +3,7 @@
 import datetime
 
 import jwt
+import pytest
 
 from taipanstack.security.jwt import decode_jwt, encode_jwt
 
@@ -273,3 +274,18 @@ class TestJwtEdgeCases:
         res = decode_jwt("a.b.c", secret, algorithms=[], audience="app")
         assert res.is_err()
         assert isinstance(res.err_value, ValueError)
+
+
+@pytest.mark.parametrize(
+    "bad_audience", ["", "   ", [], (), set(), frozenset(), [""], ["  "]]
+)
+def test_security_jwt_decode_rejects_empty_audience(bad_audience: object) -> None:
+    """decode_jwt must reject empty audience strings and empty collections."""
+    result = decode_jwt(
+        "a.b.c",
+        "secret",
+        algorithms=["HS256"],
+        audience=bad_audience,  # type: ignore[arg-type]
+    )
+    assert result.is_err()
+    assert isinstance(result.unwrap_err(), ValueError)

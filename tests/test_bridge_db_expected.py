@@ -599,3 +599,35 @@ async def test_bridge_db_retries_sqlalchemy_operational_error_and_allows_custom_
             assert mock_session.execute.await_count == 1
     finally:
         _teardown_sqlalchemy_mock()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("bad_cmd", ["", "   ", "_private", "__class__", "bad-cmd"])
+async def test_bridge_db_redis_rejects_invalid_command_without_tripping_breaker(
+    bad_cmd: str,
+) -> None:
+    """Invalid or private Redis command names must fail closed without tripping breaker."""
+    mock_client = MagicMock()
+    breaker = CircuitBreaker(failure_threshold=1)
+    with patch("taipanstack.bridges.db_bridge._HAS_REDIS", True):
+        r = ResilientRedis(client=mock_client, circuit_breaker=breaker)
+        result = await r.execute(bad_cmd)
+    assert isinstance(result, Err)
+    assert isinstance(result.err_value, ValueError)
+    assert breaker.failure_count == 0
+
+
+@pytest.mark.asyncio
+async def test_bridge_db_redis_rejects_non_callable_attribute_without_tripping_breaker() -> (
+    None
+):
+    """Non-callable attributes on Redis client must fail without tripping breaker."""
+    mock_client = MagicMock()
+    mock_client.connection_pool = "not-callable"
+    breaker = CircuitBreaker(failure_threshold=1)
+    with patch("taipanstack.bridges.db_bridge._HAS_REDIS", True):
+        r = ResilientRedis(client=mock_client, circuit_breaker=breaker)
+        result = await r.execute("connection_pool")
+    assert isinstance(result, Err)
+    assert isinstance(result.err_value, ValueError)
+    assert breaker.failure_count == 0

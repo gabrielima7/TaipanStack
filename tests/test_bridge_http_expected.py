@@ -1275,3 +1275,28 @@ class TestHttpBridgeDnsPinning:
         assert str(captured[0].url) == "https://93.184.216.34/v1"
         assert captured[0].headers["host"] == "api.example.com"
         assert captured[0].extensions["sni_hostname"] == b"api.example.com"
+
+
+@pytest.mark.asyncio
+async def test_bridge_http_safe_http_client_reentry_closes_prior_client() -> None:
+    """Re-entering SafeHttpClient.__aenter__ must close the prior AsyncClient."""
+    from taipanstack.bridges.http_bridge import SafeHttpClient
+
+    first_client = MagicMock()
+    first_client.aclose = AsyncMock()
+    second_client = MagicMock()
+    second_client.aclose = AsyncMock()
+
+    with (
+        patch("taipanstack.bridges.http_bridge._HAS_HTTPX", True),
+        patch(
+            "taipanstack.bridges.http_bridge.httpx.AsyncClient",
+            side_effect=[first_client, second_client],
+        ),
+    ):
+        client = SafeHttpClient()
+        await client.__aenter__()
+        await client.__aenter__()
+        first_client.aclose.assert_awaited_once()
+        await client.__aexit__(None, None, None)
+        second_client.aclose.assert_awaited_once()

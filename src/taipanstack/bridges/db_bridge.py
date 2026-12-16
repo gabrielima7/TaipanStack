@@ -320,8 +320,13 @@ class ResilientRedis:
         command: str,
         *args: object,
     ) -> Result[object, Exception]:
+        cmd = command.strip().lower()
+        if cmd.startswith("_") or not cmd.isidentifier():
+            return Err(ValueError(f"Invalid Redis command: {command!r}"))
+        fn = getattr(self._client, cmd, None)  # type: ignore[misc]
+        if not callable(fn):
+            return Err(ValueError(f"Unsupported Redis command: {command!r}"))
         try:
-            fn = getattr(self._client, command.lower())  # type: ignore[misc]
             result = await fn(*args)  # type: ignore[misc]
             if self._circuit_breaker is not None:
                 self._circuit_breaker._record_success()
