@@ -8,10 +8,7 @@ All operations return ``Result`` types.
 
 import secrets
 from collections.abc import Iterable
-from typing import TYPE_CHECKING, TypeAlias
-
-if TYPE_CHECKING:
-    import jwt
+from typing import TypeAlias
 
 import jwt
 
@@ -124,11 +121,15 @@ def _validate_jwt_audience_item(aud: object) -> None:
         raise TypeError("Audience items must be strings")
     if len(aud) > MAX_JWT_AUDIENCE_LENGTH:
         raise ValueError("Audience item string is too long")
+    if not aud.strip():
+        raise ValueError("Audience item cannot be empty")
 
 
 def _validate_jwt_audience_collection(
     audience: list[str] | tuple[str, ...] | set[str] | frozenset[str],
 ) -> None:
+    if not audience:
+        raise ValueError("Audience collection cannot be empty")
     if len(audience) > MAX_JWT_AUDIENCES:
         raise ValueError("Too many audience items provided")
 
@@ -137,9 +138,11 @@ def _validate_jwt_audience_collection(
 
 
 def _validate_single_audience(audience: str) -> None:
-    """Validate that a single audience string is of valid length."""
+    """Validate that a single audience string is non-empty and of valid length."""
     if len(audience) > MAX_JWT_AUDIENCE_LENGTH:
         raise ValueError("Audience string is too long")
+    if not audience.strip():
+        raise ValueError("Audience cannot be empty")
 
 
 def _validate_jwt_audience(audience: str | Iterable[str]) -> None:
