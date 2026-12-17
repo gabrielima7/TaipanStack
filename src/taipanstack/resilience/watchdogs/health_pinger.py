@@ -8,7 +8,6 @@ preventively.
 
 import asyncio
 import logging
-import math
 import time
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
@@ -127,12 +126,6 @@ class HealthPinger(BaseWatcher):
             on_health_change: Optional callback on status change.
 
         """
-        if (
-            not isinstance(interval, (int, float))
-            or not math.isfinite(interval)
-            or interval <= 0
-        ):
-            raise ValueError("interval must be a finite positive number")
         super().__init__(interval=interval)
         self._targets = list(targets)
         self._on_health_change = on_health_change

@@ -8,7 +8,6 @@ and validates new content via Pydantic before applying changes.
 import hashlib
 import json
 import logging
-import math
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
@@ -109,7 +108,7 @@ def _read_file_content(path: Path) -> Result[str, Exception]:
                 ),
             )
         return Ok(path.read_text(encoding="utf-8"))
-    except OSError as exc:
+    except (OSError, UnicodeDecodeError) as exc:
         return Err(exc)
 
 
@@ -211,12 +210,6 @@ class ConfigWatcher(BaseWatcher):
             on_validation_error: Callback for validation failures.
 
         """
-        if (
-            not isinstance(interval, (int, float))
-            or not math.isfinite(interval)
-            or interval <= 0
-        ):
-            raise ValueError("interval must be a finite positive number")
         super().__init__(interval=interval)
         self._config_paths = list(config_paths)
         self._config_model = config_model
@@ -296,7 +289,7 @@ class ConfigWatcher(BaseWatcher):
         """
         load_result = _load_file_data(path)
         if isinstance(load_result, Err):
-            return Err(load_result.err_value)
+            return self._handle_validation_failure(path, load_result.err_value)
         validation = validate_config(load_result.ok_value, self._config_model)
         if isinstance(validation, Ok):
             return self._handle_validation_success(path, validation.ok_value)

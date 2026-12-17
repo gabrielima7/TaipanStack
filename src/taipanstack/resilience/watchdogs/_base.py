@@ -41,7 +41,8 @@ class BaseWatcher(ABC):
 
         """
         if (
-            not isinstance(interval, (int, float))
+            isinstance(interval, bool)
+            or not isinstance(interval, (int, float))
             or not math.isfinite(interval)
             or interval <= 0
         ):
