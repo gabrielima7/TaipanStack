@@ -463,3 +463,22 @@ def test_watchdog_config_load_file_too_large(tmp_path: Path) -> None:
         result = _load_file_data(f)
     assert isinstance(result, Err)
     assert "exceeds max size" in str(result.err_value)
+
+
+def test_watchdog_config_non_utf8_file_returns_err_and_notifies_callback(
+    tmp_path: Path,
+) -> None:
+    """Binary/non-UTF-8 config file must return Err and invoke on_validation_error."""
+    bad_file = tmp_path / "broken.json"
+    bad_file.write_bytes(b"\xff\xfe\x00\x01")
+    errors: list[Exception] = []
+    watcher = ConfigWatcher(
+        config_paths=[bad_file],
+        config_model=SampleConfig,
+        on_validation_error=errors.append,
+    )
+    result = watcher._validate_and_apply(bad_file)
+    assert isinstance(result, Err)
+    assert isinstance(result.err_value, UnicodeDecodeError)
+    assert len(errors) == 1
+    assert isinstance(errors[0], UnicodeDecodeError)

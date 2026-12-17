@@ -65,3 +65,18 @@ def test_watchdog_resource_validation_inf_memory():
         ValueError, match="memory_threshold must be a finite non-negative number"
     ):
         ResourceWatcher(memory_threshold=math.inf)
+
+
+@pytest.mark.parametrize("bad_val", [True, False])
+def test_watchdog_resource_validation_bool_rejected(bad_val: bool) -> None:
+    """Booleans must be rejected for interval and thresholds."""
+    with pytest.raises(ValueError, match="interval must be a finite positive number"):
+        ResourceWatcher(interval=bad_val)
+    with pytest.raises(
+        ValueError, match="cpu_threshold must be a finite non-negative number"
+    ):
+        ResourceWatcher(cpu_threshold=bad_val)
+    with pytest.raises(
+        ValueError, match="memory_threshold must be a finite non-negative number"
+    ):
+        ResourceWatcher(memory_threshold=bad_val)

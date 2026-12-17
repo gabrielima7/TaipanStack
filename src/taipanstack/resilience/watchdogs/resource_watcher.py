@@ -42,19 +42,14 @@ class ResourceSnapshot:
     timestamp: float
 
 
-def _validate_interval(interval: float) -> None:
-    """Validate interval parameter."""
-    if (
-        not isinstance(interval, (int, float))
-        or not math.isfinite(interval)
-        or interval <= 0
-    ):
-        raise ValueError("interval must be a finite positive number")
-
-
 def _validate_threshold(name: str, value: float) -> None:
     """Validate a threshold parameter."""
-    if not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or not math.isfinite(value)
+        or value < 0
+    ):
         raise ValueError(f"{name} must be a finite non-negative number")
 
 
@@ -74,8 +69,11 @@ def check_resources() -> Result[ResourceSnapshot, Exception]:
             ),
         )
 
-    cpu = psutil.cpu_percent(interval=0.1)  # type: ignore[misc]
-    mem = psutil.virtual_memory().percent  # type: ignore[misc]
+    try:
+        cpu = psutil.cpu_percent(interval=0.1)  # type: ignore[misc]
+        mem = psutil.virtual_memory().percent  # type: ignore[misc]
+    except Exception as exc:
+        return Err(exc)
     return Ok(
         ResourceSnapshot(
             cpu_percent=cpu,  # type: ignore[misc]
@@ -124,11 +122,9 @@ class ResourceWatcher(BaseWatcher):
             on_threshold_breach: Optional breach callback.
 
         """
-        _validate_interval(interval)
+        super().__init__(interval=interval)
         _validate_threshold("cpu_threshold", cpu_threshold)
         _validate_threshold("memory_threshold", memory_threshold)
-
-        super().__init__(interval=interval)
         self._cpu_threshold = cpu_threshold
         self._memory_threshold = memory_threshold
         self._on_threshold_breach = on_threshold_breach

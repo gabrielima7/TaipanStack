@@ -418,3 +418,20 @@ async def test_watchdog_resource_run_offloads_to_thread() -> None:
 
     assert len(worker_thread_ids) == 1
     assert worker_thread_ids[0] != loop_thread_id
+
+
+def test_watchdog_resource_check_resources_catches_psutil_error() -> None:
+    """psutil runtime errors must be returned as Err instead of crashing."""
+    mock_psutil = MagicMock()
+    mock_psutil.cpu_percent.side_effect = OSError("procfs unavailable")
+    with (
+        patch("taipanstack.resilience.watchdogs.resource_watcher._HAS_PSUTIL", True),
+        patch(
+            "taipanstack.resilience.watchdogs.resource_watcher.psutil",
+            mock_psutil,
+            create=True,
+        ),
+    ):
+        result = check_resources()
+    assert isinstance(result, Err)
+    assert isinstance(result.err_value, OSError)

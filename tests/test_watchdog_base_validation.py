@@ -28,3 +28,10 @@ def test_watchdog_base_validation_nan_interval():
 def test_watchdog_base_validation_inf_interval():
     with pytest.raises(ValueError, match="interval must be a finite positive number"):
         DummyWatcher(interval=math.inf)
+
+
+@pytest.mark.parametrize("bad_interval", [True, False])
+def test_watchdog_base_validation_bool_interval(bad_interval: bool) -> None:
+    """Boolean intervals must be rejected as non-numeric."""
+    with pytest.raises(ValueError, match="interval must be a finite positive number"):
+        DummyWatcher(interval=bad_interval)
