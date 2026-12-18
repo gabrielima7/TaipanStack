@@ -219,7 +219,7 @@ def _execute_command(
         The execution result.
 
     """
-    start_time = time.time()
+    start_time = time.monotonic()
 
     try:
         result = subprocess.run(  # nosec B603
@@ -229,11 +229,12 @@ def _execute_command(
             capture_output=capture_output,
             text=True,
             encoding="utf-8",
+            errors="replace",
             env=safe_env,
             check=False,
         )
     except subprocess.TimeoutExpired as e:
-        duration = time.time() - start_time
+        duration = time.monotonic() - start_time
         return SafeCommandResult(
             command=validated_cmd,
             returncode=-1,
@@ -242,7 +243,7 @@ def _execute_command(
             duration_seconds=duration,
         )
 
-    duration = time.time() - start_time
+    duration = time.monotonic() - start_time
 
     return SafeCommandResult(
         command=validated_cmd,
@@ -263,6 +264,11 @@ def _validate_cwd(cwd: Path | str | None) -> Path | None:
             f"Working directory does not exist: {cwd}",
             guard_name="safe_command",
         )
+    if not resolved_cwd.is_dir():
+        raise SecurityError(
+            f"Working directory is not a directory: {cwd}",
+            guard_name="safe_command",
+        )
     return resolved_cwd
 
 
@@ -279,7 +285,7 @@ def _handle_dry_run(validated_cmd: list[str]) -> SafeCommandResult:
 
 def _check_timeout_type(timeout: float) -> None:
     """Check if timeout is a number."""
-    if not isinstance(timeout, (int, float)):
+    if isinstance(timeout, bool) or not isinstance(timeout, (int, float)):
         raise TypeError("timeout must be a finite non-negative number")
 
 

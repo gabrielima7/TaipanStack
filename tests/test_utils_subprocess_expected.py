@@ -1,6 +1,7 @@
 """Tests for safe subprocess execution utilities."""
 
 import subprocess
+import sys
 from pathlib import Path
 from unittest.mock import patch
 
@@ -199,6 +200,37 @@ class TestRunSafeCommand:
             ValueError, match="timeout must be a finite non-negative number"
         ):
             run_safe_command(["echo", "hello"], timeout=float("inf"))
+
+    @pytest.mark.parametrize("timeout_value", [True, False])
+    def test_utils_subprocess_timeout_bool_rejected(self, timeout_value: bool) -> None:
+        """Test boolean timeout values raise TypeError."""
+        with pytest.raises(
+            TypeError, match="timeout must be a finite non-negative number"
+        ):
+            run_safe_command(["echo", "hello"], timeout=timeout_value)
+
+    def test_utils_subprocess_cwd_file_rejected(self, tmp_path: Path) -> None:
+        """Test that cwd pointing to a regular file raises SecurityError."""
+        file_path = tmp_path / "file.txt"
+        file_path.write_text("not a dir", encoding="utf-8")
+        with pytest.raises(SecurityError, match="Working directory is not a directory"):
+            run_safe_command(["echo", "test"], cwd=file_path)
+
+    def test_utils_subprocess_non_utf8_stdout_replaced(self, tmp_path: Path) -> None:
+        """Test non-UTF-8 stdout is decoded with replacement instead of raising."""
+        script = tmp_path / "emit_non_utf8.py"
+        script.write_text(
+            "import sys\nsys.stdout.buffer.write(b'\\xff\\xfeok')\n",
+            encoding="utf-8",
+        )
+        result = run_safe_command(
+            [sys.executable, str(script)],
+            allowed_commands=[sys.executable],
+            allowed_env_vars=("PATH", "SYSTEMROOT"),
+        )
+        assert result.success is True
+        assert "ok" in result.stdout
+        assert "\ufffd" in result.stdout
 
 
 def test_utils_subprocess_execute_command_timeout_with_bytes_stdout() -> None:
