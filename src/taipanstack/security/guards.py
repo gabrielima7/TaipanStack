@@ -35,16 +35,10 @@ _DANGEROUS_COMMAND_PATTERNS: tuple[tuple[str, str], ...] = (
     ("&", "background/and operator"),
     ("$", "variable expansion"),
     ("`", "command substitution"),
-    ("$(", "command substitution"),
-    ("${", "variable expansion"),
     (">", "redirect"),
     ("<", "redirect"),
-    (">>", "redirect append"),
-    ("||", "or operator"),
-    ("&&", "and operator"),
     ("\n", "newline"),
     ("\r", "carriage return"),
-    ("\x00", "null byte"),
 )
 
 # Pre-compiled regex and lookup map for fast-path command injection detection
@@ -262,7 +256,7 @@ def guard_path_traversal(
 
 
 def _check_command_not_empty(command: Sequence[str]) -> None:
-    if not command:
+    if not command or (isinstance(command[0], str) and not command[0].strip()):
         raise SecurityError(
             "Empty command is not allowed",
             guard_name="command_injection",
@@ -441,9 +435,9 @@ def guard_file_extension(
 
     """
     filename_str = str(filename)
-    if len(filename_str) > MAX_URL_LENGTH:  # Reuse constant to avoid PLR2004
+    if len(filename_str) > MAX_PATH_LENGTH:
         raise SecurityError(
-            f"Filename length exceeds maximum allowed limit of {MAX_URL_LENGTH}",
+            f"Filename length exceeds maximum allowed limit of {MAX_PATH_LENGTH}",
             guard_name="file_extension",
             value=filename_str[:80],
         )
@@ -453,8 +447,13 @@ def guard_file_extension(
     clean_name = _clean_filename_end(path.name)
 
     ext = "" if not clean_name else Path(clean_name).suffix.lower().lstrip(".")
+    denied_ext = (
+        clean_name[1:].lower()
+        if not ext and clean_name.startswith(".") and len(clean_name) > 1
+        else ext
+    )
 
-    _check_denied_extension(ext, str(path.name), denied_extensions)
+    _check_denied_extension(denied_ext, str(path.name), denied_extensions)
     _check_allowed_extension(ext, str(path.name), allowed_extensions)
 
     return path
@@ -614,7 +613,7 @@ def _check_ssrf_url_length(url: str) -> Result[str, SecurityError]:
 def _is_invalid_url_char(c: str, *, allow_space: bool = False) -> bool:
     if allow_space and c == "\x20":
         return False
-    return c <= "\x20" or c in {"\x7f", "\x00"} or not c.isprintable()
+    return c <= "\x20" or not c.isprintable()
 
 
 def _has_invalid_url_chars(url: str, *, allow_space: bool = False) -> bool:
@@ -683,10 +682,6 @@ def _is_scheme_allowed(scheme: str, allowed_schemes: frozenset[str]) -> bool:
     return bool(scheme and scheme.lower() in allowed_schemes)
 
 
-def _has_obfuscated_hostname(netloc: str, hostname: str) -> bool:
-    return "\\" in netloc or "@" in hostname
-
-
 def _validate_parsed_ssrf_url(
     url: str,
     parsed: SplitResult,
@@ -698,7 +693,7 @@ def _validate_parsed_ssrf_url(
     if not parsed.hostname:
         return _create_ssrf_error("URL has no resolvable hostname", url)
 
-    if _has_obfuscated_hostname(parsed.netloc, parsed.hostname):
+    if "\\" in parsed.netloc:
         return _create_ssrf_error(
             "URL contains obfuscated characters in the hostname", url
         )
