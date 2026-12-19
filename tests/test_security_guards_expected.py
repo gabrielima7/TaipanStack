@@ -417,7 +417,7 @@ def test_security_guards_file_extension_max_length_exceeded():
     from taipanstack.security.guards import SecurityError, guard_file_extension
 
     with pytest.raises(SecurityError, match="Filename length exceeds maximum"):
-        guard_file_extension("a" * 2049 + ".txt")
+        guard_file_extension("a" * 4097 + ".txt")
 
 
 def test_security_guards_file_extension_null_bytes():
@@ -751,3 +751,25 @@ def test_security_guards_env_allowlist_strict_and_overrides(
         guard_env_variable(
             "MY_TOKEN", allowed_names=["MY_TOKEN"], denied_names=["MY_TOKEN"]
         )
+
+
+def test_security_guards_command_injection_whitespace_executable() -> None:
+    """Empty or whitespace-only command executables must be rejected."""
+    with pytest.raises(SecurityError, match="Empty command is not allowed"):
+        guard_command_injection([""])
+
+    with pytest.raises(SecurityError, match="Empty command is not allowed"):
+        guard_command_injection(["   "])
+
+
+def test_security_guards_file_extension_dotfiles() -> None:
+    """Denied dotfile extensions like .exe/.sh must be blocked while .gitignore passes."""
+    from taipanstack.security.guards import guard_file_extension
+
+    with pytest.raises(SecurityError, match="File extension 'exe' is not allowed"):
+        guard_file_extension(".exe")
+
+    with pytest.raises(SecurityError, match="File extension 'sh' is not allowed"):
+        guard_file_extension(".sh")
+
+    assert guard_file_extension(".gitignore") == Path(".gitignore")
