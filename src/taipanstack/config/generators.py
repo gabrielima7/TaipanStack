@@ -150,6 +150,13 @@ def generate_pyproject_config(config: StackConfig) -> str:
 {_generate_coverage_config()}"""
 
 
+_BANDIT_SEVERITY_FLAGS: dict[str, str] = {
+    "low": "-l",
+    "medium": "-ll",
+    "high": "-lll",
+}
+
+
 def _generate_bandit_hook(severity: str) -> str:
     """Generate Bandit pre-commit hook.
 
@@ -160,13 +167,13 @@ def _generate_bandit_hook(severity: str) -> str:
         Bandit hook YAML string.
 
     """
-    sev_char = severity[0].upper()
+    sev_flag = _BANDIT_SEVERITY_FLAGS.get(severity.lower(), "-l")
     return f"""
   - repo: https://github.com/PyCQA/bandit
     rev: '1.8.0'
     hooks:
       - id: bandit
-        args: ["-r", ".", "-l{sev_char}"]
+        args: ["-r", ".", "{sev_flag}"]
 """
 
 
@@ -225,11 +232,6 @@ def _generate_paranoid_hooks() -> str:
 
     """
     return """
-  - repo: https://github.com/trailofbits/pip-audit
-    rev: 'v2.7.3'
-    hooks:
-      - id: pip-audit
-
   - repo: https://github.com/jendrikseipp/vulture
     rev: 'v2.11'
     hooks:
