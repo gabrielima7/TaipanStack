@@ -9,7 +9,6 @@ Following TaipanStack pillars: Security, Stability, Simplicity,
 Scalability, Compatibility.
 """
 
-import logging
 from dataclasses import dataclass
 
 from taipanstack.core.compat import (
@@ -25,8 +24,6 @@ __all__ = [
     "VersionRecommendations",
     "get_version_recommendations",
 ]
-
-logger = logging.getLogger(__name__)
 
 
 # =============================================================================

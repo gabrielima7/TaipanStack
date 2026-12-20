@@ -81,7 +81,7 @@ class TestGeneratePreCommitConfig:
         )
         result = generate_pre_commit_config(config)
         assert "repo: https://github.com/PyCQA/bandit" in result
-        assert "-lH" in result
+        assert "-lll" in result
         assert "repo: https://github.com/pypa/pip-audit" in result
         assert "repo: https://github.com/semgrep/pre-commit" in result
         assert "repo: https://github.com/Yelp/detect-secrets" in result
@@ -96,7 +96,8 @@ class TestGeneratePreCommitConfig:
             ),
         )
         result = generate_pre_commit_config(config)
-        assert "repo: https://github.com/trailofbits/pip-audit" in result
+        assert "repo: https://github.com/trailofbits/pip-audit" not in result
+        assert result.count("id: pip-audit") == 1
         assert "repo: https://github.com/jendrikseipp/vulture" in result
         assert "repo: https://github.com/guilatrova/tryceratops" in result
 
@@ -119,3 +120,24 @@ class TestGeneratePreCommitConfig:
         assert "repo: https://github.com/pypa/pip-audit" not in result
         assert "repo: https://github.com/semgrep/pre-commit" not in result
         assert "repo: https://github.com/Yelp/detect-secrets" not in result
+
+
+def test_config_generators_bandit_severity_flags() -> None:
+    """Bandit hook must emit valid -l/-ll/-lll CLI severity flags."""
+    from typing import Literal
+
+    cases: tuple[tuple[Literal["low", "medium", "high"], str], ...] = (
+        ("low", "-l"),
+        ("medium", "-ll"),
+        ("high", "-lll"),
+    )
+    for severity, expected_flag in cases:
+        config = StackConfig(
+            project_name="test-project",
+            security=SecurityConfig(
+                enable_bandit=True,
+                bandit_severity=severity,
+            ),
+        )
+        result = generate_pre_commit_config(config)
+        assert f'args: ["-r", ".", "{expected_flag}"]' in result
