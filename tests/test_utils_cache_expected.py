@@ -360,3 +360,23 @@ def test_utils_cache_func_qualname_fallback() -> None:
 
     assert _get_func_qualname(NamedOnly()) == "custom_fn"
     assert _get_func_qualname(object()) == "unknown"
+
+
+def test_utils_cache_huge_int_ttl_raises_value_error() -> None:
+    """Huge ints that overflow float conversion raise ValueError."""
+    with pytest.raises(ValueError, match="ttl must be a finite positive number"):
+        cached(ttl=10**400)
+
+
+def test_utils_cache_update_purges_expired_before_lru_eviction() -> None:
+    """Purging expired entries avoids evicting a live LRU entry."""
+    from taipanstack.utils.cache import _update_cache
+
+    cache: dict[tuple[object, ...], tuple[float, object]] = {
+        ("live_lru",): (100.0, 1),
+        ("expired_new",): (10.0, 2),
+    }
+    _update_cache(("k3",), Ok(3), cache, max_size=2, now=10.0, ttl=60.0)
+    assert ("expired_new",) not in cache
+    assert ("live_lru",) in cache
+    assert cache[("k3",)][1] == 3
