@@ -55,9 +55,13 @@ def _update_cache(
         if cache_key in cache:
             del cache[cache_key]
         elif len(cache) >= max_size:
-            # Evict least recently used (first item)
-            lru_key = next(iter(cache))
-            del cache[lru_key]
+            expired_keys = [k for k, (exp, _) in cache.items() if now >= exp]
+            for k in expired_keys:
+                del cache[k]
+            if len(cache) >= max_size:
+                # Evict least recently used (first item)
+                lru_key = next(iter(cache))
+                del cache[lru_key]
         cache[cache_key] = (now + ttl, result.ok_value)
 
 
@@ -121,27 +125,19 @@ def _get_cache_key(
     return (func_name, hashable_args, hashable_kwargs)
 
 
-def _is_valid_ttl_type(ttl: float) -> bool:
-    return isinstance(ttl, (int, float)) and not isinstance(ttl, bool)
-
-
-def _is_valid_ttl_value(ttl: float) -> bool:
-    return math.isfinite(ttl) and ttl > 0
-
-
 def _validate_ttl(ttl: float) -> None:
-    if not _is_valid_ttl_type(ttl) or not _is_valid_ttl_value(ttl):
+    is_valid_type = isinstance(ttl, (int, float)) and not isinstance(ttl, bool)
+    try:
+        is_valid = is_valid_type and math.isfinite(ttl) and ttl > 0
+    except OverflowError:
+        is_valid = False
+    if not is_valid:
         raise ValueError("ttl must be a finite positive number")
 
 
 def _validate_max_size(max_size: int) -> None:
     if not isinstance(max_size, int) or isinstance(max_size, bool) or max_size <= 0:
         raise ValueError("max_size must be a positive integer")
-
-
-def _validate_ttl_max_size(ttl: float, max_size: int) -> None:
-    _validate_ttl(ttl)
-    _validate_max_size(max_size)
 
 
 def _get_or_create_lock(
@@ -292,7 +288,8 @@ def cached(ttl: float, max_size: int = 1024) -> CacheDecorator:
         Decorator function.
 
     """
-    _validate_ttl_max_size(ttl, max_size)
+    _validate_ttl(ttl)
+    _validate_max_size(max_size)
 
     _cache: CacheDict = {}
     _locks: dict[CacheKey, asyncio.Lock] = {}
