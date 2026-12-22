@@ -197,6 +197,16 @@ class TestSanitizeFilename:
         assert sanitize_filename("foo.txt \x00") == "foo.txt"
         assert sanitize_filename("foo.\x00 txt") == "foo.txt"
 
+    def test_security_sanitizers_reserved_name_empty_replacement(self) -> None:
+        """Empty replacement must fall back to '_' prefix for Windows reserved names."""
+        assert sanitize_filename("CON", replacement="") == "_CON"
+
+    def test_security_sanitizers_reserved_name_after_truncation(self) -> None:
+        """Truncation must not produce a Windows reserved stem."""
+        assert sanitize_filename("CON_extra", max_length=3) == "_CO"
+        assert sanitize_filename("CON_extra.txt", max_length=7) == "_CO.txt"
+        assert sanitize_filename("CON_extra", max_length=3, replacement="NUL") == "_CO"
+
 
 class TestSanitizePath:
     """Tests for sanitize_path function."""
@@ -254,6 +264,14 @@ class TestSanitizePath:
         deep_path = "/".join(["dir"] * 20)
         with pytest.raises(ValueError, match="depth"):
             sanitize_path(deep_path, max_depth=5)
+
+    @pytest.mark.parametrize("bad_depth", [True, False, float("nan")])
+    def test_security_sanitizers_max_depth_rejects_non_int(
+        self, bad_depth: object
+    ) -> None:
+        """max_depth must reject bool and float/NaN values with TypeError."""
+        with pytest.raises(TypeError, match="max_depth must be an integer or None"):
+            sanitize_path("a/b", max_depth=bad_depth)  # type: ignore[arg-type]
 
     def test_security_sanitizers_with_base_dir(self, tmp_path: Path) -> None:
         """Test path with base directory."""

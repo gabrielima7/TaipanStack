@@ -150,7 +150,7 @@ def _get_filename_from_path(filename: str) -> str:
 
 def _has_valid_extension(name: str, idx: int) -> bool:
     """Determine if a dot represents a valid extension."""
-    return idx > 0 and not all(c == "." for c in name) and name != ".."
+    return idx > 0 and not all(c == "." for c in name)
 
 
 def _extract_stem_and_suffix(
@@ -250,7 +250,8 @@ def _is_filename_safe(filename: str, max_length: int, stem: str) -> bool:
 def _handle_reserved_names(safe_stem: str, replacement: str) -> str:
     """Handle Windows reserved names by prepending the replacement character."""
     if safe_stem.upper() in _WINDOWS_RESERVED_NAMES:
-        return f"{replacement}{safe_stem}"
+        prefix = replacement or "_"
+        return f"{prefix}{safe_stem}"
     return safe_stem
 
 
@@ -261,13 +262,20 @@ def _finalize_filename(
     max_length: int,
 ) -> str:
     """Finalize the sanitized filename by handling reserved names and empty results."""
-    safe_stem = _handle_reserved_names(safe_stem, replacement)
-
-    # Handle empty result
     if not safe_stem:
         safe_stem = "unnamed"
 
-    return _truncate_filename(safe_stem, suffix, max_length)
+    safe_stem = _handle_reserved_names(safe_stem, replacement)
+    result = _truncate_filename(safe_stem, suffix, max_length)
+
+    stem_part = (
+        result[: len(result) - len(suffix)]
+        if suffix and result.endswith(suffix)
+        else result
+    )
+    if stem_part.upper() in _WINDOWS_RESERVED_NAMES:
+        result = _truncate_filename(f"_{stem_part}", suffix, max_length)
+    return result
 
 
 def _check_filename_type_str(filename: object, replacement: object) -> None:
@@ -507,11 +515,17 @@ def sanitize_path(
         The sanitized Path object.
 
     Raises:
+        TypeError: If max_depth is not an integer or None.
         ValueError: If path is invalid or too deep.
 
     """
-    if max_depth is not None and max_depth < 0:
-        raise ValueError("max_depth cannot be negative")
+    if max_depth is not None:
+        if isinstance(max_depth, bool) or not isinstance(max_depth, int):
+            raise TypeError(
+                f"max_depth must be an integer or None, got {type(max_depth).__name__}"
+            )
+        if max_depth < 0:
+            raise ValueError("max_depth cannot be negative")
 
     normalized_path = _normalize_path_input(path)
     parts = _clean_path_parts(normalized_path)
