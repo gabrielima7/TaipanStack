@@ -8,7 +8,7 @@ historically led to successful retries.
 
 from __future__ import annotations
 
-import logging
+import math
 import statistics
 import threading
 from collections import defaultdict, deque
@@ -16,7 +16,25 @@ from dataclasses import dataclass
 
 from taipanstack.resilience.retry import RetryConfig
 
-logger = logging.getLogger("taipanstack.resilience.adaptive.retry")
+
+def _validate_non_negative_delay(name: str, value: float) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise TypeError(f"{name} must be a finite non-negative number")
+    try:
+        num = float(value)
+    except OverflowError as exc:
+        raise ValueError(f"{name} must be a finite non-negative number") from exc
+    if not math.isfinite(num) or num < 0:
+        raise ValueError(f"{name} must be a finite non-negative number")
+    return num
+
+
+def _validate_positive_int(name: str, value: int) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise TypeError(f"{name} must be a positive integer")
+    if value < 1:
+        raise ValueError(f"{name} must be a positive integer")
+    return value
 
 
 @dataclass(frozen=True)
@@ -83,9 +101,12 @@ class AdaptiveRetry:
             max_attempts: Default max attempts.
 
         """
-        self._min_delay = min_delay
-        self._max_delay = max_delay
-        self._max_attempts = max_attempts
+        self._min_delay = _validate_non_negative_delay("min_delay", min_delay)
+        self._max_delay = _validate_non_negative_delay("max_delay", max_delay)
+        if self._min_delay > self._max_delay:
+            raise ValueError("min_delay must be <= max_delay")
+        window_size = _validate_positive_int("window_size", window_size)
+        self._max_attempts = _validate_positive_int("max_attempts", max_attempts)
         self._lock = threading.Lock()
 
         # Per-attempt deque of outcomes
@@ -109,6 +130,7 @@ class AdaptiveRetry:
             elapsed: Time elapsed before this attempt was made.
 
         """
+        elapsed = _validate_non_negative_delay("elapsed", elapsed)
         outcome = _Outcome(attempt=attempt, success=success, elapsed=elapsed)
         with self._lock:
             self._outcomes.append(outcome)
