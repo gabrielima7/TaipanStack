@@ -60,9 +60,14 @@ def _validate_type(
         TypeError: If value is not of the expected type.
 
     """
-    # Explicitly reject bools if expecting an int (but not if expecting bool)
-    if expected_type is int and isinstance(value, bool):
-        raise TypeError(f"{name} must be int, got bool")
+    expects_int = expected_type is int or (
+        isinstance(expected_type, tuple)
+        and int in expected_type
+        and bool not in expected_type
+    )
+    if expects_int and isinstance(value, bool):
+        type_name = _get_type_name(expected_type)
+        raise TypeError(f"{name} must be {type_name}, got bool")
 
     if not isinstance(value, expected_type):
         type_name = _get_type_name(expected_type)
@@ -197,7 +202,7 @@ def _check_version_string_safety(version: str) -> None:
         msg = "Version string exceeds maximum length"
         raise ValueError(msg)
 
-    if "\x00" in version or not version.isprintable():
+    if not version.isprintable():
         msg = "Version contains invalid characters"
         raise ValueError(msg)
 
@@ -377,14 +382,19 @@ def _check_scheme(
         msg = "URL must have a scheme (e.g., https://)"
         raise ValueError(msg)
 
-    if parsed.scheme not in allowed_schemes:
+    if parsed.scheme.lower() not in {s.lower() for s in allowed_schemes}:
         msg = f"URL scheme '{parsed.scheme}' is not allowed. Allowed: {allowed_schemes}"
         raise ValueError(msg)
 
 
 def _check_tld(domain: str) -> None:
     """Validate that the domain has a TLD."""
-    has_no_tld = "." not in domain or domain.endswith(".")
+    has_no_tld = (
+        "." not in domain
+        or domain.startswith(".")
+        or domain.endswith(".")
+        or ".." in domain
+    )
     is_localhost = domain.lower() in LOCALHOST_DOMAINS
     if has_no_tld and not is_localhost:
         msg = f"URL domain must have a TLD: {domain}"
@@ -403,7 +413,8 @@ def _check_url_domain(
         msg = "URL must have a domain"
         raise ValueError(msg)
 
-    if _has_invalid_chars(_fully_unquote_url(parsed.netloc)):
+    unquoted_netloc = _fully_unquote_url(parsed.netloc)
+    if "\\" in unquoted_netloc or _has_invalid_chars(unquoted_netloc):
         msg = "URL contains invalid characters"
         raise ValueError(msg)
 
