@@ -209,3 +209,40 @@ def test_security_validators_validate_url_allows_percent_encoded_space() -> None
 
     with pytest.raises(ValueError, match="invalid characters"):
         validate_email("a b@example.com")
+
+
+def test_security_validators_validate_type_rejects_bool_in_int_tuple() -> None:
+    """Reject bool for tuple specs containing int unless bool is explicitly allowed."""
+    from taipanstack.security.validators import _validate_type
+
+    with pytest.raises(TypeError, match=r"Value must be int \| str, got bool"):
+        _validate_type(True, (int, str), "Value")
+
+    _validate_type(True, (int, bool), "Value")
+
+
+def test_security_validators_validate_url_scheme_case_insensitive() -> None:
+    """Allow URL schemes matched case-insensitively."""
+    assert (
+        validate_url("https://example.com", allowed_schemes=("HTTPS",))
+        == "https://example.com"
+    )
+
+
+def test_security_validators_validate_url_rejects_leading_and_consecutive_dot_tld() -> (
+    None
+):
+    """Reject domains with leading or consecutive dots as invalid TLDs."""
+    for bad_url in ("https://.com", "https://a..b.com"):
+        with pytest.raises(ValueError, match="URL domain must have a TLD"):
+            validate_url(bad_url)
+
+
+def test_security_validators_validate_url_rejects_backslashes_in_netloc() -> None:
+    """Reject raw and percent-encoded backslashes in URL netloc."""
+    for bad_url in (
+        r"https://evil.com\@trusted.com",
+        "https://evil.com%5c@trusted.com",
+    ):
+        with pytest.raises(ValueError, match="URL contains invalid characters"):
+            validate_url(bad_url)
