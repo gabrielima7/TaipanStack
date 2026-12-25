@@ -236,3 +236,54 @@ class TestBulkhead:
         first_result = await t1
         assert isinstance(first_result, Ok)
         assert first_result.ok_value == "ok"
+
+    @pytest.mark.parametrize(
+        "invalid_timeout",
+        [True, False, float("nan"), float("inf"), float("-inf"), -0.1],
+    )
+    def test_bulkhead_invalid_timeout_rejected(self, invalid_timeout: float) -> None:
+        """Bulkhead rejects bool, NaN, inf, -inf, and negative timeout."""
+        with pytest.raises(ValueError, match="timeout must be"):
+            Bulkhead("test", timeout=invalid_timeout)
+
+    @pytest.mark.asyncio
+    async def test_bulkhead_wait_for_error_cleans_up_acquire_task(self) -> None:
+        """Non-CancelledError from wait_for returns Err and releases semaphore."""
+        from unittest.mock import patch
+
+        bulk = Bulkhead("test", max_concurrent=1, max_queue=5, timeout=0.1)
+
+        async def mock_wait_for(fut, timeout):
+            await fut
+            raise RuntimeError("wait_for failed")
+
+        with patch("asyncio.wait_for", mock_wait_for):
+            result = await bulk.execute(asyncio.sleep, 0.01)
+
+        assert isinstance(result, Err)
+        assert isinstance(result.err_value, RuntimeError)
+        assert "Resource exhaustion: wait_for failed" in str(result.err_value)
+        assert bulk.queued == 0
+        assert bulk.active == 0
+        assert bulk._semaphore._value == 1
+
+    @pytest.mark.asyncio
+    async def test_bulkhead_cancellation_inside_fn_releases_permit(self) -> None:
+        """CancelledError inside fn propagates, decrements active, releases permit."""
+        bulk = Bulkhead("test", max_concurrent=1, max_queue=5, timeout=1.0)
+        started = asyncio.Event()
+
+        async def hang() -> None:
+            started.set()
+            await asyncio.sleep(10)
+
+        task = asyncio.create_task(bulk.execute(hang))
+        await started.wait()
+        assert bulk.active == 1
+
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+        assert bulk.active == 0
+        assert bulk._semaphore._value == 1
