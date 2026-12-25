@@ -101,7 +101,12 @@ class Bulkhead:
 
     @staticmethod
     def _validate_timeout(value: float) -> float:
-        if not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:
+        if (
+            not isinstance(value, (int, float))
+            or isinstance(value, bool)
+            or not math.isfinite(value)
+            or value < 0
+        ):
             raise ValueError("timeout must be a finite non-negative number")
         return float(value)
 
@@ -126,30 +131,30 @@ class Bulkhead:
     ) -> None:
         """Helper to cancel an acquisition task and release semaphore if acquired."""
         acquire_task.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
+        # Re-awaiting a failed acquire_task re-raises its original error.
+        with contextlib.suppress(asyncio.CancelledError, Exception):
             await acquire_task
+        if (
+            acquire_task.done()
+            and not acquire_task.cancelled()
+            and acquire_task.exception() is None
+        ):
             self._semaphore.release()
 
     def _get_acquire_coro(self) -> Result[Coroutine[object, object, bool], Exception]:
         """Attempt to get the semaphore acquire coroutine."""
         try:
             return Ok(self._semaphore.acquire())
-        except (RuntimeError, OSError, MemoryError) as e:
-            return Err(RuntimeError(f"Resource exhaustion: {e!s}"))
         except Exception as e:
             return Err(RuntimeError(f"Resource exhaustion: {e!s}"))
-
-    def _close_coro_if_needed(self, coro: Coroutine[object, object, bool]) -> None:
-        if asyncio.iscoroutine(coro):
-            coro.close()
 
     async def _wait_for_coro(
         self, coro: Coroutine[object, object, bool]
     ) -> Result[None, Exception]:
         """Wait for the acquire task to complete, handling errors and cleanup."""
+        acquire_task: asyncio.Task[bool] | None = None
         try:
-            # We explicitly check for exception during the coroutine creation or wait
-            acquire_task: asyncio.Task[bool] = asyncio.create_task(coro)
+            acquire_task = asyncio.create_task(coro)
             return await _wait_for_permit_task(
                 acquire_task,
                 self._timeout,
@@ -157,7 +162,10 @@ class Bulkhead:
                 self._cleanup_acquire_task,
             )
         except Exception as e:
-            self._close_coro_if_needed(coro)
+            if acquire_task is not None:
+                await self._cleanup_acquire_task(acquire_task)
+            elif asyncio.iscoroutine(coro):
+                coro.close()
             return Err(RuntimeError(f"Resource exhaustion: {e!s}"))
 
     async def _acquire_permit(self) -> Result[None, Exception]:
