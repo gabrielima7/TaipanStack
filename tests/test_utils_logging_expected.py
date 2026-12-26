@@ -566,3 +566,62 @@ def test_utils_logging_invalid_level_rejected_without_opening_file(
     with pytest.raises((ValueError, TypeError), match="Invalid log level"):
         setup_logging(level=bad_level, log_file=str(log_file))  # type: ignore[arg-type]
     assert not log_file.exists()
+
+
+def test_utils_logging_redact_depth_boundary() -> None:
+    """Depth 60 redacts normally; depth MAX_REDACT_DEPTH + 2 hits MAX_DEPTH_VALUE."""
+    from taipanstack.utils.logging import MAX_DEPTH_VALUE, MAX_REDACT_DEPTH, _redact
+
+    def _nest(depth: int, leaf: dict[str, object]) -> dict[str, object]:
+        node: dict[str, object] = leaf
+        for i in range(depth):
+            node = {f"k{i}": node}
+        return node
+
+    def _unwrap(node: object, steps: int) -> object:
+        cur: object = node
+        for _ in range(steps):
+            assert isinstance(cur, dict)
+            cur = next(iter(cur.values()))
+        return cur
+
+    mid_nested = _nest(60, {"password": "secret"})
+    mid_redacted = _redact(mid_nested)
+    assert _unwrap(mid_redacted, 60) == {"password": REDACTED_VALUE}
+
+    deep_nested = _nest(MAX_REDACT_DEPTH + 2, {"password": "secret"})
+    deep_redacted = _redact(deep_nested)
+    assert _unwrap(deep_redacted, MAX_REDACT_DEPTH + 1) == MAX_DEPTH_VALUE
+
+    list_nested: object = {"password": "secret"}
+    for _ in range(60):
+        list_nested = [list_nested]
+    list_redacted: object = _redact(list_nested)
+    for _ in range(60):
+        assert isinstance(list_redacted, list)
+        list_redacted = list_redacted[0]
+    assert list_redacted == {"password": REDACTED_VALUE}
+
+
+@pytest.mark.parametrize("use_structured", [False, True])
+@pytest.mark.parametrize("bad_level", ["INVALID", "getLogger", None, 1.5])
+def test_utils_logging_stack_logger_rejects_invalid_level(
+    use_structured: bool, bad_level: object
+) -> None:
+    """StackLogger must reject invalid levels for both stdlib and structured modes."""
+    with pytest.raises((ValueError, TypeError), match="Invalid log level"):
+        StackLogger("test_invalid", level=bad_level, use_structured=use_structured)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("bad_level", ["bind", "unbind", "INVALID"])
+def test_utils_logging_log_operation_rejects_invalid_level_eagerly(
+    bad_level: str,
+) -> None:
+    """log_operation must reject invalid or non-logging levels before binding."""
+    from unittest.mock import MagicMock
+
+    mock_logger = MagicMock(spec=StackLogger)
+    with pytest.raises(ValueError, match="Invalid log level"):
+        log_operation("op", logger=mock_logger, level=bad_level)
+    mock_logger.bind.assert_not_called()
+    mock_logger.unbind.assert_not_called()
