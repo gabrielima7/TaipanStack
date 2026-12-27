@@ -154,12 +154,10 @@ def _redact_iterable(obj: object, seen: set[int], depth: int = 0) -> object:
 
 def _redact_collection(obj: object, seen: set[int], depth: int = 0) -> object:
     """Dispatch redaction based on collection type."""
-    if isinstance(obj, (dict, MutableMapping)):
-        return _redact_mapping(
-            cast(MutableMapping[object, object], obj), seen, depth + 1
-        )
+    if isinstance(obj, MutableMapping):
+        return _redact_mapping(cast(MutableMapping[object, object], obj), seen, depth)
 
-    return _redact_iterable(obj, seen, depth + 1)
+    return _redact_iterable(obj, seen, depth)
 
 
 def _check_redact_early_returns(obj: object, depth: int) -> tuple[bool, object]:
@@ -291,6 +289,7 @@ class StackLogger:
         """
         self.name = name
         self.level = level
+        resolved_level = _resolve_log_level(level)
         self._context: dict[str, object] = {}
 
         if use_structured and HAS_STRUCTLOG:
@@ -298,7 +297,7 @@ class StackLogger:
             self._structured = True
         else:
             self._logger = logging.getLogger(name)
-            self._logger.setLevel(getattr(logging, level.upper()))  # type: ignore[misc]
+            self._logger.setLevel(resolved_level)  # type: ignore[misc]
             self._structured = False
 
     def bind(self, **context: object) -> "StackLogger":
@@ -455,6 +454,8 @@ def _resolve_log_level(level: int | str) -> int:
         raise TypeError(f"Invalid log level: {level!r}")
     if isinstance(level, int):
         return level
+    if not isinstance(level, str):
+        raise TypeError(f"Invalid log level: {level!r}")
     resolved = logging.getLevelNamesMapping().get(level.upper())
     if resolved is None:
         raise ValueError(f"Invalid log level: {level!r}")
@@ -572,6 +573,11 @@ def get_logger(
     return StackLogger(name, level, use_structured=use_structured)
 
 
+_LOG_OPERATION_LEVELS: frozenset[str] = frozenset(
+    {"debug", "info", "warning", "error", "critical"}
+)
+
+
 def log_operation(
     operation: str,
     *,
@@ -595,6 +601,9 @@ def log_operation(
         ...     logger.info("Setting up environment")
 
     """
+    if not isinstance(level, str) or level.lower() not in _LOG_OPERATION_LEVELS:
+        raise ValueError(f"Invalid log level: {level!r}")
+    level_name = level.lower()
 
     @contextmanager
     def _log_context() -> Iterator[StackLogger]:
@@ -605,7 +614,7 @@ def log_operation(
         start_time = datetime.now(UTC)
         logger.bind(operation=operation)
 
-        log_method = getattr(logger, level.lower())  # type: ignore[misc]
+        log_method = getattr(logger, level_name)  # type: ignore[misc]
         log_method(f"Starting: {operation}")
 
         try:
