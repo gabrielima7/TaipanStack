@@ -19,6 +19,7 @@ _ph = argon2.PasswordHasher()
 LEGACY_HASH_ALGORITHM = "sha256"
 LEGACY_FORMAT = "pbkdf2_sha256"
 MAX_LEGACY_ITERATIONS = 1_000_000
+LEGACY_HASH_BYTES = hashlib.new(LEGACY_HASH_ALGORITHM).digest_size
 
 
 # Constants to prevent DoS via massive processing times
@@ -72,11 +73,13 @@ def _verify_legacy_pbkdf2(password_str: str, password_hash: str) -> bool:
         _algorithm, iterations_str, salt_hex, hash_hex = parts
 
         iterations = int(iterations_str)
-        if iterations > MAX_LEGACY_ITERATIONS:
+        if iterations <= 0 or iterations > MAX_LEGACY_ITERATIONS:
             return False
 
         salt = bytes.fromhex(salt_hex)
         stored_hash = bytes.fromhex(hash_hex)
+        if not salt or len(stored_hash) != LEGACY_HASH_BYTES:
+            return False
 
         new_hash = hashlib.pbkdf2_hmac(
             LEGACY_HASH_ALGORITHM,
