@@ -316,6 +316,92 @@ class TestSafeWrite:
 
         assert test_file.read_text() == "original"
 
+    def test_utils_filesystem_safe_write_invalid_encoding_closes_fd_and_cleans_temp(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Test that invalid encoding closes the raw fd and cleans up the temp file."""
+        import errno
+        import os
+        import tempfile
+
+        target = tmp_path / "target.txt"
+        created_fds: list[int] = []
+        original_mkstemp = tempfile.mkstemp
+
+        def spy_mkstemp(*args, **kwargs):
+            fd, path = original_mkstemp(*args, **kwargs)
+            created_fds.append(fd)
+            return fd, path
+
+        monkeypatch.setattr(tempfile, "mkstemp", spy_mkstemp)
+
+        with pytest.raises(LookupError):
+            safe_write(
+                target,
+                "hello",
+                options=WriteOptions(encoding="nonexistent-encoding-xyz", backup=False),
+            )
+
+        assert len(created_fds) == 1
+        with pytest.raises(OSError) as exc_info:
+            os.fstat(created_fds[0])
+        assert exc_info.value.errno == errno.EBADF
+        assert not list(tmp_path.glob("*.tmp"))
+
+    def test_utils_filesystem_safe_write_rejects_symlink_backup(
+        self, tmp_path: Path
+    ) -> None:
+        """Test that safe_write refuses to write backups through a symlink."""
+        target = tmp_path / "target.txt"
+        target.write_text("original")
+        victim = tmp_path / "victim.txt"
+        victim.write_text("untouched")
+        backup_link = tmp_path / "target.txt.bak"
+        try:
+            backup_link.symlink_to(victim)
+        except OSError:
+            pytest.skip("symlinks unavailable")
+
+        with pytest.raises(SecurityError, match="Backup path cannot be a symlink"):
+            safe_write(target, "new", options=WriteOptions(backup=True))
+
+        assert victim.read_text() == "untouched"
+
+    def test_utils_filesystem_atomic_write_skips_copymode_on_symlink(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Test that atomic write replaces a symlink without copying target mode."""
+        import shutil
+
+        real_target = tmp_path / "real.txt"
+        real_target.write_text("target")
+        link_path = tmp_path / "link.txt"
+        try:
+            link_path.symlink_to(real_target)
+        except OSError:
+            pytest.skip("symlinks unavailable")
+
+        copymode_called = False
+        original_copymode = shutil.copymode
+
+        def spy_copymode(*args, **kwargs) -> None:
+            nonlocal copymode_called
+            copymode_called = True
+            original_copymode(*args, **kwargs)
+
+        monkeypatch.setattr(shutil, "copymode", spy_copymode)
+
+        safe_write(
+            link_path,
+            "replaced",
+            options=WriteOptions(backup=False, atomic=True),
+        )
+
+        assert not copymode_called
+        assert not link_path.is_symlink()
+        assert link_path.read_text() == "replaced"
+        assert real_target.read_text() == "target"
+
 
 class TestEnsureDir:
     """Tests for ensure_dir function."""
