@@ -135,7 +135,7 @@ def _check_read_path_and_size(
 ) -> Result[None, ReadFileError]:
     try:
         st = path.stat()
-    except (FileNotFoundError, OSError):
+    except OSError:
         return Err(FileNotFoundErr(path=path))
 
     if not stat.S_ISREG(st.st_mode):
@@ -221,14 +221,16 @@ def _perform_atomic_write(path: Path, content: str, opts: WriteOptions) -> None:
             os.fsync(_fd)
 
         temp_file = Path(temp_path)
-        # Preserve permissions if original exists
-        if path.exists():
-            shutil.copymode(path, temp_file)
+        # Preserve mode via single lstat so symlinks are never followed.
+        try:
+            st = os.lstat(path)
+        except FileNotFoundError:
+            st = None
+        if st is not None and stat.S_ISREG(st.st_mode):
+            temp_file.chmod(stat.S_IMODE(st.st_mode))
         temp_file.replace(path)
     except BaseException:
-        # Clean up temp file on error; _fd is already managed by the context manager's
-        # __exit__ if the exception happens inside the block.
-        # If it happens before/after, we unlink.
+        # Clean up temp file; os.fdopen already owns/closes _fd on error in CPython.
         Path(temp_path).unlink(missing_ok=True)
         raise
 
@@ -239,8 +241,15 @@ def _prepare_write_dir(path: Path, create_parents: bool) -> None:
 
 
 def _create_write_backup(path: Path, backup: bool) -> None:
-    if backup and path.is_file():
+    if backup and path.is_file() and not path.is_symlink():
         backup_path = path.with_suffix(f"{path.suffix}.bak")
+        # shortcut: pre-check is_symlink before copy2; use O_NOFOLLOW if untrusted dirs
+        if backup_path.is_symlink():
+            raise SecurityError(
+                f"Backup path cannot be a symlink: {backup_path}",
+                guard_name="safe_write",
+                value=str(backup_path),
+            )
         shutil.copy2(path, backup_path)
 
 
