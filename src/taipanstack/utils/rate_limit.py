@@ -36,6 +36,30 @@ class RateLimitError(Exception):
         super().__init__(message)
 
 
+def _validate_rate_limit_params(
+    max_calls: int,
+    time_window: float,
+) -> tuple[float, float]:
+    """Validate and normalize rate limit capacity and time window."""
+    if (
+        isinstance(max_calls, bool)
+        or isinstance(time_window, bool)
+        or not isinstance(max_calls, (int, float))
+        or not isinstance(time_window, (int, float))
+    ):
+        raise ValueError("max_calls and time_window must be finite numbers")  # noqa: TRY004
+    try:
+        capacity = float(max_calls)
+        window = float(time_window)
+    except OverflowError as exc:
+        raise ValueError("max_calls and time_window must be finite numbers") from exc
+    if not math.isfinite(capacity) or not math.isfinite(window):
+        raise ValueError("max_calls and time_window must be finite numbers")
+    if capacity <= 0 or window <= 0:
+        raise ValueError("max_calls and time_window must be > 0.0")
+    return capacity, window
+
+
 class RateLimiter:
     """Thread-safe in-memory token bucket rate limiter."""
 
@@ -47,18 +71,12 @@ class RateLimiter:
             time_window: The time window in seconds.
 
         """
-        if (
-            not isinstance(max_calls, (int, float))
-            or not isinstance(time_window, (int, float))
-            or not math.isfinite(max_calls)
-            or not math.isfinite(time_window)
-        ):
-            raise ValueError("max_calls and time_window must be finite numbers")
-        if max_calls <= 0 or time_window <= 0:
-            raise ValueError("max_calls and time_window must be > 0.0")
-
-        self.capacity: float = float(max_calls)
-        self.time_window: float = float(time_window)
+        self.capacity: float
+        self.time_window: float
+        self.capacity, self.time_window = _validate_rate_limit_params(
+            max_calls,
+            time_window,
+        )
         self.tokens: float = self.capacity
         self.last_update: float = time.monotonic()
         self._lock = threading.Lock()
@@ -73,21 +91,28 @@ class RateLimiter:
             True if tokens were consumed (allow), False otherwise (limit exceeded).
 
         """
-        if not math.isfinite(tokens):
+        if isinstance(tokens, bool) or not isinstance(tokens, (int, float)):
             return False
-        if tokens <= 0:
+        try:
+            amount = float(tokens)
+        except OverflowError:
+            return False
+        if not math.isfinite(amount):
+            return False
+        if amount <= 0:
             return True
 
         with self._lock:
             now = time.monotonic()
             elapsed = max(0.0, now - self.last_update)
-            self.tokens = min(
-                self.capacity,
-                self.tokens + elapsed * (self.capacity / self.time_window),
-            )
-            self.last_update = now
-            if self.tokens >= tokens:
-                self.tokens -= tokens
+            if elapsed > 0.0:
+                self.tokens = min(
+                    self.capacity,
+                    self.tokens + elapsed * (self.capacity / self.time_window),
+                )
+                self.last_update = now
+            if self.tokens >= amount:
+                self.tokens -= amount
                 return True
             return False
 
@@ -165,6 +190,7 @@ def rate_limit(
         Err(RateLimitError('Rate limit exceeded'))
 
     """
+    _validate_rate_limit_params(max_calls, time_window)
 
     def decorator(
         func: Callable[P, T] | Callable[P, Awaitable[T]],
