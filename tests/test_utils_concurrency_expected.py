@@ -5,6 +5,7 @@ import time
 
 import pytest
 
+from taipanstack.core.result import Result
 from taipanstack.utils.concurrency import OverloadError, limit_concurrency
 
 
@@ -183,3 +184,52 @@ class TestConcurrencyLimiter:
 
         assert res.is_err()
         assert isinstance(res.err_value, OverloadError)
+
+    def test_utils_concurrency_rejects_bool_and_overflow_args(self) -> None:
+        """Test bool and overflowing int args raise ValueError."""
+        with pytest.raises(ValueError, match="must be > 0"):
+            limit_concurrency(True)
+        with pytest.raises(ValueError, match="must be > 0"):
+            limit_concurrency(False)
+        with pytest.raises(
+            ValueError, match="timeout must be a finite non-negative number"
+        ):
+            limit_concurrency(1, timeout=True)
+        with pytest.raises(
+            ValueError, match="timeout must be a finite non-negative number"
+        ):
+            limit_concurrency(1, timeout=False)
+        with pytest.raises(
+            ValueError, match="timeout must be a finite non-negative number"
+        ):
+            limit_concurrency(1, timeout=10**400)
+
+    def test_utils_concurrency_async_works_across_event_loops(self) -> None:
+        """Test decorated async function works across separate event loops."""
+
+        @limit_concurrency(max_tasks=1, timeout=0.05)
+        async def slow_fetch(started: asyncio.Event | None = None) -> str:
+            if started is not None:
+                started.set()
+                await asyncio.sleep(0.2)
+            return "ok"
+
+        first = asyncio.run(slow_fetch())
+        assert first.is_ok()
+        assert first.ok_value == "ok"
+
+        async def run_second_loop() -> tuple[
+            Result[str, OverloadError], Result[str, OverloadError]
+        ]:
+            started = asyncio.Event()
+            task = asyncio.create_task(slow_fetch(started))
+            await asyncio.wait_for(started.wait(), timeout=2.0)
+            second = await slow_fetch()
+            first_in_loop = await task
+            return first_in_loop, second
+
+        res_ok, res_err = asyncio.run(run_second_loop())
+        assert res_ok.is_ok()
+        assert res_ok.ok_value == "ok"
+        assert res_err.is_err()
+        assert isinstance(res_err.err_value, OverloadError)
