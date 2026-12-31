@@ -92,13 +92,29 @@ def _handle_async_concurrency(
     timeout: float,
 ) -> Callable[P, Awaitable[Result[T, OverloadError]]]:
     """Handle asynchronous concurrency limiting."""
-    async_semaphore = asyncio.Semaphore(max_tasks)
+    semaphores: dict[int, tuple[asyncio.AbstractEventLoop, asyncio.Semaphore]] = {}
+    semaphores_lock = threading.Lock()
+
+    def _get_semaphore() -> asyncio.Semaphore:
+        loop = asyncio.get_running_loop()
+        loop_id = id(loop)
+        with semaphores_lock:
+            entry = semaphores.get(loop_id)
+            if entry is not None and entry[0] is loop:
+                return entry[1]
+            # Prune closed loops so old loops and semaphores can be garbage-collected.
+            for dead_id in [k for k, (lp, _) in semaphores.items() if lp.is_closed()]:
+                del semaphores[dead_id]
+            async_semaphore = asyncio.Semaphore(max_tasks)
+            semaphores[loop_id] = (loop, async_semaphore)
+            return async_semaphore
 
     @functools.wraps(func)
     async def async_wrapper(
         *args: P.args,
         **kwargs: P.kwargs,
     ) -> Result[T, OverloadError]:
+        async_semaphore = _get_semaphore()
         acquire_result = await _acquire_async_semaphore(async_semaphore, timeout)
         if isinstance(acquire_result, Err):
             return acquire_result
@@ -153,17 +169,19 @@ def _handle_sync_concurrency(
 
 def _validate_max_tasks(max_tasks: int) -> None:
     """Validate max_tasks argument."""
-    if not isinstance(max_tasks, int) or max_tasks <= 0:
+    if isinstance(max_tasks, bool) or not isinstance(max_tasks, int) or max_tasks <= 0:
         raise ValueError("max_tasks must be > 0")
 
 
 def _validate_timeout(timeout: float) -> None:
     """Validate timeout argument."""
-    if (
-        not isinstance(timeout, (int, float))
-        or not math.isfinite(timeout)
-        or timeout < 0.0
-    ):
+    if isinstance(timeout, bool) or not isinstance(timeout, (int, float)):
+        raise ValueError("timeout must be a finite non-negative number")  # noqa: TRY004
+    try:
+        timeout_f = float(timeout)
+    except OverflowError as exc:
+        raise ValueError("timeout must be a finite non-negative number") from exc
+    if not math.isfinite(timeout_f) or timeout_f < 0.0:
         raise ValueError("timeout must be a finite non-negative number")
 
 
