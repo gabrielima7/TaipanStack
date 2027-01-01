@@ -464,3 +464,50 @@ def test_timeout_thread_mode_allows_fn_and_seconds_kwargs() -> None:
         return (fn, seconds)
 
     assert wait_job(fn="sync", seconds=5) == ("sync", 5)
+
+
+def test_security_decorators_require_type_rejects_bool_for_int() -> None:
+    """@require_type(count=int) must reject bool values while flag=bool accepts them."""
+
+    @require_type(count=int)
+    def take_int(count: int) -> int:
+        return count
+
+    @require_type(flag=bool)
+    def take_bool(flag: bool) -> bool:
+        return flag
+
+    with pytest.raises(TypeError, match="expected int, got bool"):
+        take_int(True)
+    with pytest.raises(TypeError, match="expected int, got bool"):
+        take_int(False)
+
+    assert take_bool(True) is True
+    assert take_bool(False) is False
+
+
+def test_security_decorators_timeout_rejects_overflow_int() -> None:
+    """timeout() must convert OverflowError from huge ints into ValueError."""
+    with pytest.raises(ValueError, match="timeout must be a finite positive number"):
+        timeout(10**400)
+
+
+def test_security_decorators_timeout_with_signal_none_old_handler_still_disarms() -> (
+    None
+):
+    """When signal.signal returns None (C handler), timer is still disarmed safely."""
+    from unittest.mock import MagicMock, patch
+
+    from taipanstack.security import decorators
+
+    mock_signal = MagicMock()
+    mock_signal.SIGALRM = 14
+    mock_signal.ITIMER_REAL = 0
+    mock_signal.getitimer.return_value = (0.0, 0.0)
+    mock_signal.signal.return_value = None
+
+    with patch.object(decorators, "signal", mock_signal):
+        assert decorators._timeout_with_signal(lambda: "ok", 1.0, (), {}) == "ok"
+
+    mock_signal.setitimer.assert_any_call(mock_signal.ITIMER_REAL, 0)
+    assert mock_signal.signal.call_count == 1
