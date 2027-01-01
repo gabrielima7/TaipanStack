@@ -103,7 +103,8 @@ def _check_bound_types(
     for param_name, expected_type in type_hints.items():
         if param_name in bound.arguments:  # type: ignore[misc]
             value = bound.arguments[param_name]  # type: ignore[misc]
-            if not isinstance(value, expected_type):  # type: ignore[misc]
+            is_bool_for_int = expected_type is int and isinstance(value, bool)  # type: ignore[misc]
+            if is_bool_for_int or not isinstance(value, expected_type):  # type: ignore[misc]
                 raise TypeError(
                     f"Parameter '{param_name}' expected "
                     f"{expected_type.__name__}, got {type(value).__name__}",  # type: ignore[misc]
@@ -238,12 +239,13 @@ def guard_exceptions(
 
 def _validate_timeout_seconds(seconds: float) -> None:
     """Validate timeout duration."""
-    if (
-        isinstance(seconds, bool)
-        or not isinstance(seconds, (int, float))
-        or not math.isfinite(seconds)
-        or seconds <= 0
-    ):
+    if isinstance(seconds, bool) or not isinstance(seconds, (int, float)):
+        raise ValueError("timeout must be a finite positive number")  # noqa: TRY004
+    try:
+        seconds_f = float(seconds)
+    except OverflowError as exc:
+        raise ValueError("timeout must be a finite positive number") from exc
+    if not math.isfinite(seconds_f) or seconds_f <= 0:
         raise ValueError("timeout must be a finite positive number")
 
 
@@ -336,7 +338,8 @@ def _timeout_with_signal(
         return func(*args, **kwargs)
     finally:
         signal.setitimer(signal.ITIMER_REAL, 0)
-        signal.signal(signal.SIGALRM, old_handler)
+        if old_handler is not None:
+            signal.signal(signal.SIGALRM, old_handler)
         if prev_remaining > 0:
             remaining = max(prev_remaining - (time.monotonic() - start), 1e-6)
             signal.setitimer(signal.ITIMER_REAL, remaining, prev_interval)
