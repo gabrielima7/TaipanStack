@@ -89,7 +89,7 @@ class AdaptiveCircuitBreaker:
         self.name = name
         self._min_throughput = self._validate_min_throughput(min_throughput)
         validated_window = self._validate_window_size(window_size, self._min_throughput)
-        self._target_error_rate = target_error_rate
+        self._target_error_rate = self._validate_target_error_rate(target_error_rate)
         self._recovery_timeout = self._validate_recovery_timeout(recovery_timeout)
 
         # Rolling window: True = success, False = failure
@@ -100,6 +100,8 @@ class AdaptiveCircuitBreaker:
 
     @staticmethod
     def _validate_min_throughput(min_throughput: int) -> int:
+        if isinstance(min_throughput, bool) or not isinstance(min_throughput, int):
+            raise TypeError("min_throughput must be an integer")
         if min_throughput < 1:
             raise ValueError("min_throughput must be at least 1")
         return min_throughput
@@ -113,14 +115,32 @@ class AdaptiveCircuitBreaker:
         return window_size
 
     @staticmethod
-    def _validate_recovery_timeout(recovery_timeout: float) -> float:
-        if not isinstance(recovery_timeout, (int, float)):
-            raise TypeError("recovery_timeout must be a finite non-negative number")
-        if not math.isfinite(recovery_timeout):
-            raise ValueError("recovery_timeout must be a finite non-negative number")
-        if recovery_timeout < 0:
-            raise ValueError("recovery_timeout must be a finite non-negative number")
-        return float(recovery_timeout)
+    def _to_finite_float(value: float, msg: str) -> float:
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise TypeError(msg)
+        try:
+            result = float(value)
+        except OverflowError as exc:
+            raise ValueError(msg) from exc
+        if not math.isfinite(result):
+            raise ValueError(msg)
+        return result
+
+    @classmethod
+    def _validate_target_error_rate(cls, target_error_rate: float) -> float:
+        msg = "target_error_rate must be a finite number between 0.0 and 1.0"
+        rate = cls._to_finite_float(target_error_rate, msg)
+        if rate < 0.0 or rate > 1.0:
+            raise ValueError(msg)
+        return rate
+
+    @classmethod
+    def _validate_recovery_timeout(cls, recovery_timeout: float) -> float:
+        msg = "recovery_timeout must be a finite non-negative number"
+        timeout_f = cls._to_finite_float(recovery_timeout, msg)
+        if timeout_f < 0:
+            raise ValueError(msg)
+        return timeout_f
 
     def _calculate_elapsed_time(self, now: float) -> float:
         """Calculate elapsed time since the circuit opened."""
