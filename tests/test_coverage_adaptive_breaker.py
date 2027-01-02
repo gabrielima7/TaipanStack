@@ -128,7 +128,8 @@ def test_coverage_adaptive_breaker_adaptive_breaker_evaluate_trip_with_min_throu
 
 def test_coverage_adaptive_breaker_adaptive_breaker_evaluate_trip_with_min_throughput_and_target_rate():
     # specifically test when target_rate is negative for coverage line 161
-    breaker = AdaptiveCircuitBreaker(min_throughput=1, target_error_rate=-1.0)
+    breaker = AdaptiveCircuitBreaker(min_throughput=1, target_error_rate=0.5)
+    breaker._target_error_rate = -1.0
 
     # Negative target rate means it fails closed immediately upon error
     # (since error_rate 1.0 > target -1.0)

@@ -200,3 +200,39 @@ def test_adaptive_breaker_non_int_window_size_raises(bad_window: object) -> None
     """Non-int or bool window_size must raise TypeError."""
     with pytest.raises(TypeError, match="window_size"):
         AdaptiveCircuitBreaker(window_size=bad_window, min_throughput=1)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("bad_min", [True, False, 1.5, float("nan"), "5"])
+def test_adaptive_breaker_invalid_min_throughput_type(bad_min: object) -> None:
+    """min_throughput must reject bool, float, NaN, and non-int types."""
+    with pytest.raises(TypeError, match="min_throughput must be an integer"):
+        AdaptiveCircuitBreaker(min_throughput=bad_min)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("bad_rate", [True, False, "0.5"])
+def test_adaptive_breaker_invalid_target_error_rate_type(bad_rate: object) -> None:
+    """target_error_rate must reject bool and non-numeric types."""
+    with pytest.raises(TypeError, match="target_error_rate must be a finite number"):
+        AdaptiveCircuitBreaker(target_error_rate=bad_rate)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    "bad_rate",
+    [float("nan"), float("inf"), float("-inf"), -0.1, 1.1, 10**400],
+)
+def test_adaptive_breaker_invalid_target_error_rate_value(
+    bad_rate: int | float,
+) -> None:
+    """target_error_rate must reject non-finite, out-of-range, and overflowing ints."""
+    with pytest.raises(ValueError, match="target_error_rate must be a finite number"):
+        AdaptiveCircuitBreaker(target_error_rate=bad_rate)
+
+
+def test_adaptive_breaker_recovery_timeout_rejects_bool_and_overflow() -> None:
+    """recovery_timeout must reject bool with TypeError and huge int with ValueError."""
+    with pytest.raises(TypeError, match="recovery_timeout must be"):
+        AdaptiveCircuitBreaker(recovery_timeout=True)
+    with pytest.raises(TypeError, match="recovery_timeout must be"):
+        AdaptiveCircuitBreaker(recovery_timeout=False)
+    with pytest.raises(ValueError, match="recovery_timeout must be"):
+        AdaptiveCircuitBreaker(recovery_timeout=10**400)
